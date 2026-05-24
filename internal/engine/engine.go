@@ -310,6 +310,10 @@ func (e *Engine) prepare(ctx context.Context, cwd, fromOpt, includeOpt string) (
 		includeArg: includeArg,
 	}
 
+	// AITODO(dst-sot): flip include resolution to be DST-relative — relative
+	// includeArg should join targetRoot, ensurePathWithinRoot should be
+	// against targetRoot, and the "missing source / target exists" hint
+	// inverts. See internal/engine/eligibility.go.
 	includePath := includeArg
 	if !filepath.IsAbs(includePath) {
 		includePath = filepath.Join(sourceRoot, includePath)
