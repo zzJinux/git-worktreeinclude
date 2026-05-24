@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -632,6 +634,37 @@ func copyFileAtomic(targetRoot, srcPath, dstPath string, perm os.FileMode) error
 		return err
 	}
 
+	if tmpName, err := cloneToTemp(parent, srcPath); err == nil {
+		if err := finalizeTemp(tmpName, dstPath, perm); err != nil {
+			_ = os.Remove(tmpName)
+			return err
+		}
+		return nil
+	}
+
+	return streamCopyAtomic(parent, srcPath, dstPath, perm)
+}
+
+func cloneToTemp(parent, srcPath string) (string, error) {
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	tmpName := filepath.Join(parent, ".git-worktreeinclude-clone-"+hex.EncodeToString(buf[:]))
+	if err := cloneFile(srcPath, tmpName); err != nil {
+		return "", err
+	}
+	return tmpName, nil
+}
+
+func finalizeTemp(tmpName, dstPath string, perm os.FileMode) error {
+	if err := os.Chmod(tmpName, perm); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, dstPath)
+}
+
+func streamCopyAtomic(parent, srcPath, dstPath string, perm os.FileMode) error {
 	tmp, err := os.CreateTemp(parent, ".git-worktreeinclude-*")
 	if err != nil {
 		return err

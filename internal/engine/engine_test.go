@@ -188,3 +188,105 @@ func TestEnsurePathWithinRootRejectsSymlinkEscape(t *testing.T) {
 		t.Fatalf("symlink escape path should be rejected")
 	}
 }
+
+func TestCopyFileAtomicProducesIndependentCopy(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src.txt")
+	dst := filepath.Join(root, "sub", "dst.txt")
+
+	original := []byte("hello cow")
+	if err := os.WriteFile(src, original, 0o600); err != nil {
+		t.Fatalf("write src: %v", err)
+	}
+
+	if err := copyFileAtomic(root, src, dst, 0o640); err != nil {
+		t.Fatalf("copyFileAtomic: %v", err)
+	}
+
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatalf("read dst: %v", err)
+	}
+	if string(got) != string(original) {
+		t.Fatalf("dst content mismatch: %q", got)
+	}
+
+	info, err := os.Stat(dst)
+	if err != nil {
+		t.Fatalf("stat dst: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		if perm := info.Mode().Perm(); perm != 0o640 {
+			t.Fatalf("expected perm 0640, got %o", perm)
+		}
+	}
+
+	if err := os.WriteFile(src, []byte("MUTATED"), 0o600); err != nil {
+		t.Fatalf("rewrite src: %v", err)
+	}
+	after, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatalf("re-read dst: %v", err)
+	}
+	if string(after) != string(original) {
+		t.Fatalf("dst changed after src mutation: %q", after)
+	}
+
+	entries, err := os.ReadDir(filepath.Dir(dst))
+	if err != nil {
+		t.Fatalf("readdir parent: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".git-worktreeinclude-") {
+			t.Fatalf("leftover temp file: %s", e.Name())
+		}
+	}
+}
+
+func TestCopyFileAtomicOverwritesExisting(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src.txt")
+	dst := filepath.Join(root, "dst.txt")
+
+	if err := os.WriteFile(src, []byte("new"), 0o600); err != nil {
+		t.Fatalf("write src: %v", err)
+	}
+	if err := os.WriteFile(dst, []byte("old"), 0o600); err != nil {
+		t.Fatalf("write dst: %v", err)
+	}
+
+	if err := copyFileAtomic(root, src, dst, 0o600); err != nil {
+		t.Fatalf("copyFileAtomic: %v", err)
+	}
+
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatalf("read dst: %v", err)
+	}
+	if string(got) != "new" {
+		t.Fatalf("dst not overwritten, got %q", got)
+	}
+}
+
+func TestCopyFileAtomicCleansTempOnError(t *testing.T) {
+	root := t.TempDir()
+	dst := filepath.Join(root, "sub", "dst.txt")
+
+	if err := copyFileAtomic(root, filepath.Join(root, "missing.txt"), dst, 0o600); err == nil {
+		t.Fatalf("expected error copying missing source")
+	}
+
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Fatalf("dst should not exist after failed copy, stat err = %v", err)
+	}
+
+	entries, err := os.ReadDir(filepath.Dir(dst))
+	if err != nil {
+		t.Fatalf("readdir parent: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".git-worktreeinclude-") {
+			t.Fatalf("leftover temp file after error: %s", e.Name())
+		}
+	}
+}
