@@ -126,6 +126,20 @@ func (e *Engine) Apply(ctx context.Context, cwd string, opts ApplyOptions) (Resu
 	return result, code, nil
 }
 
+// Env policy across git invocations:
+//
+//   - The very first call resolves the *target* worktree from the user's
+//     environment via `git rev-parse --show-toplevel` against the user's cwd.
+//     This call inherits the parent env so the user's GIT_DIR / GIT_WORK_TREE /
+//     GIT_COMMON_DIR (and any other discovery overrides) take effect — the same
+//     way plain `git status` would behave in their shell.
+//   - Every subsequent call is bound to a concrete path (targetRoot or
+//     sourceRoot) via `-C <path>` with redirecting GIT_* vars stripped. Once a
+//     root has been chosen, no inherited env can swing it elsewhere.
+//   - Config-affecting env (GIT_CONFIG_*, etc.) is always preserved so
+//     `ls-files --exclude-standard` honors the user's `core.excludesFile`
+//     overrides.
+
 func (e *Engine) executePrepared(prep prepared, dryRun, force bool) (Result, int) {
 	result := Result{
 		DryRun:              dryRun,
@@ -265,7 +279,7 @@ func (e *Engine) executePrepared(prep prepared, dryRun, force bool) (Result, int
 }
 
 func (e *Engine) prepare(ctx context.Context, cwd, fromOpt, includeOpt string) (prepared, error) {
-	targetRoot, err := e.repoRoot(ctx, cwd)
+	targetRoot, err := e.discoverRepoRoot(ctx, cwd)
 	if err != nil {
 		return prepared{}, err
 	}
@@ -345,6 +359,17 @@ func (e *Engine) prepare(ctx context.Context, cwd, fromOpt, includeOpt string) (
 	}
 	prep.matched = intersectPaths(ignored, included)
 	return prep, nil
+}
+
+// discoverRepoRoot resolves the target worktree from the caller's environment.
+// Unlike repoRoot, it inherits redirecting GIT_* vars so the user's GIT_DIR /
+// GIT_WORK_TREE / GIT_COMMON_DIR (if any) take effect.
+func (e *Engine) discoverRepoRoot(ctx context.Context, cwd string) (string, error) {
+	root, err := e.git.RunInheritText(ctx, cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", &CLIError{Code: exitcode.Env, Msg: "not inside a git repository", Err: err}
+	}
+	return root, nil
 }
 
 func (e *Engine) repoRoot(ctx context.Context, cwd string) (string, error) {

@@ -32,25 +32,62 @@ func TestTrimTrailingEOL(t *testing.T) {
 	}
 }
 
-func TestScrubGitEnv(t *testing.T) {
+func TestScrubRedirectingGitEnv(t *testing.T) {
 	in := []string{
 		"PATH=/usr/bin",
 		"GIT_DIR=/tmp/bad",
 		"GIT_WORK_TREE=/tmp/tree",
+		"GIT_COMMON_DIR=/tmp/common",
+		"GIT_INDEX_FILE=/tmp/index",
+		"GIT_OBJECT_DIRECTORY=/tmp/objs",
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES=/tmp/alt",
+		"GIT_NAMESPACE=foo",
+		"GIT_CONFIG_GLOBAL=/tmp/gitconfig",
+		"GIT_CONFIG_SYSTEM=/tmp/system",
+		"GIT_CONFIG_COUNT=1",
+		"GIT_PREFIX=sub/",
+		"GIT_ASKPASS=/usr/bin/true",
+		"GIT_TRACE=1",
 		"HOME=/tmp/home",
 		"NOEQUAL",
 	}
 
-	out := scrubGitEnv(in)
+	out := scrubRedirectingGitEnv(in)
+	got := make(map[string]bool, len(out))
 	for _, kv := range out {
-		if strings.HasPrefix(kv, "GIT_") {
-			t.Fatalf("GIT_* variable should be removed, got %q", kv)
+		got[kv] = true
+	}
+
+	mustDrop := []string{
+		"GIT_DIR=/tmp/bad",
+		"GIT_WORK_TREE=/tmp/tree",
+		"GIT_COMMON_DIR=/tmp/common",
+		"GIT_INDEX_FILE=/tmp/index",
+		"GIT_OBJECT_DIRECTORY=/tmp/objs",
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES=/tmp/alt",
+		"GIT_NAMESPACE=foo",
+	}
+	for _, kv := range mustDrop {
+		if got[kv] {
+			t.Fatalf("redirecting var should be removed: %q", kv)
 		}
 	}
 
-	joined := strings.Join(out, "\n")
-	if !strings.Contains(joined, "PATH=/usr/bin") || !strings.Contains(joined, "HOME=/tmp/home") {
-		t.Fatalf("non-GIT variables should be preserved: %v", out)
+	mustKeep := []string{
+		"PATH=/usr/bin",
+		"HOME=/tmp/home",
+		"NOEQUAL",
+		"GIT_CONFIG_GLOBAL=/tmp/gitconfig",
+		"GIT_CONFIG_SYSTEM=/tmp/system",
+		"GIT_CONFIG_COUNT=1",
+		"GIT_PREFIX=sub/",
+		"GIT_ASKPASS=/usr/bin/true",
+		"GIT_TRACE=1",
+	}
+	for _, kv := range mustKeep {
+		if !got[kv] {
+			t.Fatalf("non-redirecting var should be preserved: %q (got %v)", kv, out)
+		}
 	}
 }
 
@@ -69,6 +106,26 @@ func TestRunnerRunTextScrubsGitEnv(t *testing.T) {
 	}
 	if realPath(t, got) != realPath(t, repo) {
 		t.Fatalf("unexpected repo root: got %q want %q", got, repo)
+	}
+}
+
+func TestRunnerRunInheritHonorsGitDir(t *testing.T) {
+	repoA := t.TempDir()
+	repoB := t.TempDir()
+	runGit(t, repoA, "init", "-q")
+	runGit(t, repoB, "init", "-q")
+
+	// Point env at repoA but invoke -C repoB. With RunInherit, GIT_DIR wins.
+	t.Setenv("GIT_DIR", filepath.Join(repoA, ".git"))
+	t.Setenv("GIT_WORK_TREE", repoA)
+
+	r := NewRunner()
+	got, err := r.RunInheritText(context.Background(), repoB, "rev-parse", "--show-toplevel")
+	if err != nil {
+		t.Fatalf("RunInheritText returned error: %v", err)
+	}
+	if realPath(t, got) != realPath(t, repoA) {
+		t.Fatalf("expected GIT_WORK_TREE (%q) to win, got %q", repoA, got)
 	}
 }
 
