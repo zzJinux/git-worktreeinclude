@@ -1,6 +1,6 @@
 # git-worktreeinclude
 
-`git-worktreeinclude` safely applies ignored files listed in `.worktreeinclude` from a source worktree to the current worktree.
+`git-worktreeinclude` safely copies ignored files from a source worktree when they are listed in the current target worktree's `.worktreeinclude`.
 
 ## Quickstart
 
@@ -35,14 +35,14 @@ git worktreeinclude apply
 
 ## `.worktreeinclude` semantics
 
-- Place `.worktreeinclude` at the source worktree root (by default, this is typically the main worktree selected by `--from auto`).
+- Place `.worktreeinclude` at the **target** worktree root (the worktree you run the command in).
 - Format is gitignore-compatible (`#` comments, blank lines, `!` negation, `/` anchors, `**`, etc.).
-- `.worktreeinclude` may be tracked, untracked, or ignored; if the file exists in the source worktree, it is used.
+- `.worktreeinclude` may be tracked, untracked, or ignored; if the file exists in the target worktree, it is used.
 - Actual sync target is the intersection of:
-  - Paths matching `.worktreeinclude`
-  - Paths Git classifies as ignored
-
-Tracked files are never copied, even if listed in `.worktreeinclude`.
+  - Paths matching the target's `.worktreeinclude`
+  - Paths the target's gitignore stack classifies as ignored
+- Files tracked at the target are never overwritten. The source worktree is treated as a plain working tree that supplies file contents; its own `.gitignore` / `.worktreeinclude` are not consulted.
+- The literal path `.worktreeinclude` is never copied, even if it would otherwise match.
 
 Example for a typical app repo with local env, editor settings, and tool-specific cache:
 
@@ -77,8 +77,8 @@ git-worktreeinclude apply [--from auto|<path>] [--include <path>] [--dry-run] [-
 
 - `--from`: `auto` (default) chooses the first non-bare worktree from `git worktree list --porcelain -z` (typically the main worktree)
 - `--include`: include file path (default: `.worktreeinclude`)
-  - relative path: resolved from source worktree root only
-  - absolute path: must be inside source worktree root
+  - relative path: resolved from target worktree root only
+  - absolute path: must be inside target worktree root
 - `--dry-run`: plan only, make no changes
   - use `--dry-run --verbose` when you want diagnostics about source/target selection, include file resolution, and planned actions
   - in dry-run mode, the human-readable summary uses `copy_planned=` instead of `copied=`, and the JSON summary uses `"copy_planned"` instead of `"copied"`
@@ -89,10 +89,10 @@ git-worktreeinclude apply [--from auto|<path>] [--include <path>] [--dry-run] [-
 
 Safe defaults:
 
-- Never touches tracked files
+- Never overwrites files tracked at the target
 - Never deletes files
 - Never overwrites by default (differences become conflicts, exit code `3`)
-- Missing source `.worktreeinclude` is a no-op success (exit code `0`)
+- Missing target `.worktreeinclude` is a no-op success (exit code `0`)
 
 ## JSON output
 
@@ -176,8 +176,8 @@ git -C <path> worktreeinclude apply --json
 - `not inside a git repository`: run from a Git repository
 - `source and target are not from the same repository`: verify `--from` points to the same repo worktree
 - conflict exit: use `--force` or resolve target differences first
-- no-op due to missing include: verify `.worktreeinclude` exists in the source worktree selected by `--from`
-- if include exists only in target: copy that file to source worktree (or run with a different `--from`)
+- no-op due to missing include: verify `.worktreeinclude` exists in the target worktree (the one you run the command in)
+- if the include file only exists in the source worktree, `apply --verbose` prints a hint with the source path so you can copy or symlink it into the target
 
 ## Development
 

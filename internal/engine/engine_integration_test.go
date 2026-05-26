@@ -225,61 +225,8 @@ func TestEngineApplyIncludeValidationAndNoop(t *testing.T) {
 	if code != exitcode.Env {
 		t.Fatalf("Apply include outside exit code = %d, want %d", code, exitcode.Env)
 	}
-	if !strings.Contains(err.Error(), "include path must be inside source repository root") {
+	if !strings.Contains(err.Error(), "include path must be inside target repository root") {
 		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestEngineApplyUsesSourceIncludeWhenTargetIncludeMissing(t *testing.T) {
-	fx := setupEngineFixture(t)
-	e := NewEngine()
-
-	if err := os.Remove(filepath.Join(fx.wt, testIncludeFile)); err != nil {
-		t.Fatalf("remove target include: %v", err)
-	}
-
-	res, code, err := e.Apply(context.Background(), fx.wt, ApplyOptions{
-		From:    "auto",
-		Include: testIncludeFile,
-	})
-	if err != nil {
-		t.Fatalf("Apply returned error: %v", err)
-	}
-	if code != exitcode.OK {
-		t.Fatalf("Apply exit code = %d, want %d", code, exitcode.OK)
-	}
-	if res.Summary.Copied != 2 {
-		t.Fatalf("expected 2 copied files, got %+v", res.Summary)
-	}
-}
-
-func TestEngineApplyNoopWhenSourceIncludeMissingEvenIfTargetHasInclude(t *testing.T) {
-	fx := setupEngineFixture(t)
-	e := NewEngine()
-
-	if err := os.Remove(filepath.Join(fx.root, testIncludeFile)); err != nil {
-		t.Fatalf("remove source include: %v", err)
-	}
-	writeFile(t, filepath.Join(fx.wt, testIncludeFile), ".env\n")
-
-	res, code, err := e.Apply(context.Background(), fx.wt, ApplyOptions{
-		From:    "auto",
-		Include: testIncludeFile,
-	})
-	if err != nil {
-		t.Fatalf("Apply returned error: %v", err)
-	}
-	if code != exitcode.OK {
-		t.Fatalf("Apply exit code = %d, want %d", code, exitcode.OK)
-	}
-	if res.Summary.Matched != 0 || res.Summary.Copied != 0 || len(res.Actions) != 0 {
-		t.Fatalf("expected source-missing include no-op, got %+v", res.Summary)
-	}
-	if res.IncludeFound {
-		t.Fatalf("expected include to be missing")
-	}
-	if res.IncludeMissingHint != IncludeMissingHintSourceMissingTargetExists {
-		t.Fatalf("unexpected include hint: %q", res.IncludeMissingHint)
 	}
 }
 
@@ -289,9 +236,10 @@ func TestEngineApplyReadsIncludeFileIgnoredByGlobalExcludes(t *testing.T) {
 
 	globalIgnore := filepath.Join(t.TempDir(), "global_ignore")
 	writeFile(t, globalIgnore, ".global.worktreeinclude\n")
-	runGit(t, fx.root, "config", "core.excludesFile", globalIgnore)
+	runGit(t, fx.wt, "config", "core.excludesFile", globalIgnore)
 
-	writeFile(t, filepath.Join(fx.root, ".global.worktreeinclude"), ".env\n")
+	writeFile(t, filepath.Join(fx.wt, ".global.worktreeinclude"), ".env\n")
+	writeFile(t, filepath.Join(fx.root, ".env"), "SOURCE_ENV\n")
 
 	res, code, err := e.Apply(context.Background(), fx.wt, ApplyOptions{
 		From:    "auto",
@@ -308,7 +256,38 @@ func TestEngineApplyReadsIncludeFileIgnoredByGlobalExcludes(t *testing.T) {
 	}
 }
 
-func TestEngineApplyHintsWhenTargetIncludeIsSymlink(t *testing.T) {
+func TestEngineApplyScratchIncludeIgnoresCommandScopedExcludes(t *testing.T) {
+	fx := setupEngineFixture(t)
+	e := NewEngine()
+
+	writeFile(t, filepath.Join(fx.wt, ".empty.worktreeinclude"), "")
+	writeFile(t, filepath.Join(fx.root, "secret.env"), "SECRET\n")
+
+	scopedExcludes := filepath.Join(t.TempDir(), "scoped_excludes")
+	writeFile(t, scopedExcludes, "secret.env\n")
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.excludesFile")
+	t.Setenv("GIT_CONFIG_VALUE_0", scopedExcludes)
+
+	res, code, err := e.Apply(context.Background(), fx.wt, ApplyOptions{
+		From:    "auto",
+		Include: ".empty.worktreeinclude",
+	})
+	if err != nil {
+		t.Fatalf("Apply returned error: %v", err)
+	}
+	if code != exitcode.OK {
+		t.Fatalf("Apply exit code = %d, want %d", code, exitcode.OK)
+	}
+	if res.Summary.Matched != 0 || res.Summary.Copied != 0 || len(res.Actions) != 0 {
+		t.Fatalf("command-scoped excludes must not act as include patterns, got summary=%+v actions=%v", res.Summary, res.Actions)
+	}
+	if _, err := os.Stat(filepath.Join(fx.wt, "secret.env")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("secret.env must not be copied by inherited excludes; stat err=%v", err)
+	}
+}
+
+func TestEngineApplyHintsWhenIncludeIsBrokenSymlink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink behavior and permissions vary on Windows")
 	}
@@ -316,9 +295,6 @@ func TestEngineApplyHintsWhenTargetIncludeIsSymlink(t *testing.T) {
 	fx := setupEngineFixture(t)
 	e := NewEngine()
 
-	if err := os.Remove(filepath.Join(fx.root, testIncludeFile)); err != nil {
-		t.Fatalf("remove source include: %v", err)
-	}
 	if err := os.Remove(filepath.Join(fx.wt, testIncludeFile)); err != nil {
 		t.Fatalf("remove target include: %v", err)
 	}
@@ -339,8 +315,8 @@ func TestEngineApplyHintsWhenTargetIncludeIsSymlink(t *testing.T) {
 	if code != exitcode.OK {
 		t.Fatalf("Apply exit code = %d, want %d", code, exitcode.OK)
 	}
-	if res.IncludeMissingHint != IncludeMissingHintSourceMissingTargetExists {
-		t.Fatalf("expected target-only include hint, got %q", res.IncludeMissingHint)
+	if res.IncludeMissingHint != IncludeMissingHintTargetMissingSourceExists {
+		t.Fatalf("expected target-missing-source-exists include hint, got %q", res.IncludeMissingHint)
 	}
 }
 

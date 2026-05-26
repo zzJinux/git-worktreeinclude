@@ -3,6 +3,7 @@ package gitexec
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,7 +26,7 @@ func NewRunner() *Runner {
 }
 
 func (r *Runner) Run(ctx context.Context, cwd string, args ...string) ([]byte, error) {
-	return execGit(ctx, cwd, scrubRedirectingGitEnv(os.Environ()), args)
+	return execGit(ctx, cwd, scrubRedirectingGitEnv(os.Environ()), nil, args)
 }
 
 func (r *Runner) RunText(ctx context.Context, cwd string, args ...string) (string, error) {
@@ -41,7 +42,7 @@ func (r *Runner) RunText(ctx context.Context, cwd string, args ...string) (strin
 // for calls whose purpose is to discover the repository implied by the
 // caller's environment.
 func (r *Runner) RunInherit(ctx context.Context, cwd string, args ...string) ([]byte, error) {
-	return execGit(ctx, cwd, os.Environ(), args)
+	return execGit(ctx, cwd, os.Environ(), nil, args)
 }
 
 func (r *Runner) RunInheritText(ctx context.Context, cwd string, args ...string) (string, error) {
@@ -52,10 +53,39 @@ func (r *Runner) RunInheritText(ctx context.Context, cwd string, args ...string)
 	return trimTrailingEOL(string(out)), nil
 }
 
-func execGit(ctx context.Context, cwd string, env []string, args []string) ([]byte, error) {
+// RunWithStdin runs git with the given stdin payload. Like Run, it scrubs
+// redirecting GIT_* variables. The returned ExitError lets callers inspect
+// the exit code — git check-ignore in particular uses exit code 1 to mean
+// "no matches" (not a failure).
+func (r *Runner) RunWithStdin(ctx context.Context, cwd string, stdin []byte, args ...string) ([]byte, error) {
+	return execGit(ctx, cwd, scrubRedirectingGitEnv(os.Environ()), stdin, args)
+}
+
+// RunWithStdinIsolatedConfig is for implementation-internal repos whose config
+// must not inherit caller-provided `git -c` / GIT_CONFIG_COUNT values.
+func (r *Runner) RunWithStdinIsolatedConfig(ctx context.Context, cwd string, stdin []byte, args ...string) ([]byte, error) {
+	env := scrubCommandScopedGitConfigEnv(scrubRedirectingGitEnv(os.Environ()))
+	return execGit(ctx, cwd, env, stdin, args)
+}
+
+// ExitCode extracts the exit status from an error returned by Run* methods.
+// Returns -1 if the error is not from a git process exit.
+func ExitCode(err error) int {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return -1
+}
+
+func execGit(ctx context.Context, cwd string, env []string, stdin []byte, args []string) ([]byte, error) {
 	cmdArgs := append([]string{"-C", cwd}, args...)
 	cmd := exec.CommandContext(ctx, "git", cmdArgs...)
 	cmd.Env = env
+
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -67,11 +97,27 @@ func execGit(ctx context.Context, cwd string, env []string, args []string) ([]by
 		if errMsg == "" {
 			errMsg = err.Error()
 		}
-		return nil, fmt.Errorf("git %s failed: %s", strings.Join(cmdArgs, " "), errMsg)
+		return stdout.Bytes(), &gitRunError{
+			args:    cmdArgs,
+			message: errMsg,
+			cause:   err,
+		}
 	}
 
 	return stdout.Bytes(), nil
 }
+
+type gitRunError struct {
+	args    []string
+	message string
+	cause   error
+}
+
+func (e *gitRunError) Error() string {
+	return fmt.Sprintf("git %s failed: %s", strings.Join(e.args, " "), e.message)
+}
+
+func (e *gitRunError) Unwrap() error { return e.cause }
 
 func trimTrailingEOL(s string) string {
 	for {
@@ -120,4 +166,33 @@ func isRedirectingGitVar(key string) bool {
 		return true
 	}
 	return false
+}
+
+func scrubCommandScopedGitConfigEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		eq := strings.IndexByte(kv, '=')
+		if eq <= 0 {
+			out = append(out, kv)
+			continue
+		}
+		if isCommandScopedGitConfigVar(kv[:eq]) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+func isCommandScopedGitConfigVar(key string) bool {
+	switch {
+	case key == "GIT_CONFIG_COUNT",
+		key == "GIT_CONFIG_PARAMETERS":
+		return true
+	case strings.HasPrefix(key, "GIT_CONFIG_KEY_"),
+		strings.HasPrefix(key, "GIT_CONFIG_VALUE_"):
+		return true
+	default:
+		return false
+	}
 }

@@ -173,64 +173,14 @@ func TestApplyAC8MissingIncludeIsNoop(t *testing.T) {
 	}
 }
 
-func TestApplyUsesSourceIncludeWhenTargetIncludeMissing(t *testing.T) {
-	fx := setupFixture(t)
-	if err := os.Remove(filepath.Join(fx.wt, testIncludeFile)); err != nil {
-		t.Fatalf("remove target include: %v", err)
-	}
-
-	stdout, stderr, code := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", testIncludeFile, "--json")
-	if code != 0 {
-		t.Fatalf("expected exit code 0, got %d stderr=%s", code, stderr)
-	}
-
-	res := decodeSingleJSON(t, stdout)
-	if res.Summary.Copied != 2 {
-		t.Fatalf("expected source include to be used, got summary=%+v", res.Summary)
-	}
-}
-
-func TestApplyNoopWhenSourceIncludeMissingEvenIfTargetHasInclude(t *testing.T) {
-	fx := setupFixture(t)
-	if err := os.Remove(filepath.Join(fx.root, testIncludeFile)); err != nil {
-		t.Fatalf("remove source include: %v", err)
-	}
-	writeFile(t, filepath.Join(fx.wt, testIncludeFile), ".env\n")
-
-	stdout, stderr, code := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", testIncludeFile, "--json")
-	if code != 0 {
-		t.Fatalf("expected exit code 0, got %d stderr=%s", code, stderr)
-	}
-
-	res := decodeSingleJSON(t, stdout)
-	if res.Summary.Matched != 0 || res.Summary.Copied != 0 || res.Summary.CopyPlanned != 0 || len(res.Actions) != 0 {
-		t.Fatalf("expected source-missing include no-op, got summary=%+v", res.Summary)
-	}
-
-	humanStdout, _, humanCode := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", testIncludeFile)
-	if humanCode != 0 {
-		t.Fatalf("expected human apply exit code 0, got %d", humanCode)
-	}
-	if !strings.Contains(humanStdout, "Hint: include file was not found in source worktree") {
-		t.Fatalf("apply output missing compatibility hint: %s", humanStdout)
-	}
-
-	dryRunOut, _, dryRunCode := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", testIncludeFile, "--dry-run", "--verbose")
-	if dryRunCode != 0 {
-		t.Fatalf("apply --dry-run --verbose exit code = %d", dryRunCode)
-	}
-	if !strings.Contains(dryRunOut, "not found in source; found at target path") {
-		t.Fatalf("apply --dry-run --verbose output missing source/target compatibility hint: %s", dryRunOut)
-	}
-}
-
 func TestApplyReadsIncludeFileIgnoredByGlobalExcludes(t *testing.T) {
 	fx := setupFixture(t)
 
 	globalIgnore := filepath.Join(t.TempDir(), "global_ignore")
 	writeFile(t, globalIgnore, ".global.worktreeinclude\n")
-	runGit(t, fx.root, "config", "core.excludesFile", globalIgnore)
-	writeFile(t, filepath.Join(fx.root, ".global.worktreeinclude"), ".env\n")
+	runGit(t, fx.wt, "config", "core.excludesFile", globalIgnore)
+	writeFile(t, filepath.Join(fx.wt, ".global.worktreeinclude"), ".env\n")
+	writeFile(t, filepath.Join(fx.root, ".env"), "SOURCE_ENV\n")
 
 	stdout, stderr, code := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", ".global.worktreeinclude", "--json")
 	if code != 0 {
@@ -253,7 +203,7 @@ func TestApplyRejectsIncludeOutsideRepo(t *testing.T) {
 	if code != 4 {
 		t.Fatalf("expected exit code 4, got %d stderr=%s", code, stderr)
 	}
-	if !strings.Contains(stderr, "include path must be inside source repository root") {
+	if !strings.Contains(stderr, "include path must be inside target repository root") {
 		t.Fatalf("unexpected stderr: %s", stderr)
 	}
 }
@@ -272,7 +222,7 @@ func TestApplyRejectsIncludeSymlinkEscape(t *testing.T) {
 	outsideInclude := filepath.Join(outsideDir, "outside.include")
 	writeFile(t, outsideInclude, ".env\n")
 
-	linkPath := filepath.Join(fx.root, ".include-link")
+	linkPath := filepath.Join(fx.wt, ".include-link")
 	if err := os.Symlink(outsideInclude, linkPath); err != nil {
 		t.Fatalf("create include symlink: %v", err)
 	}
@@ -281,7 +231,7 @@ func TestApplyRejectsIncludeSymlinkEscape(t *testing.T) {
 	if code != 4 {
 		t.Fatalf("expected exit code 4, got %d stderr=%s", code, stderr)
 	}
-	if !strings.Contains(stderr, "include path must be inside source repository root") {
+	if !strings.Contains(stderr, "include path must be inside target repository root") {
 		t.Fatalf("unexpected stderr: %s", stderr)
 	}
 }
@@ -306,7 +256,7 @@ func TestApplyJSONConflictOutputContract(t *testing.T) {
 
 func TestApplyWithLongIncludeLine(t *testing.T) {
 	fx := setupFixture(t)
-	longInclude := filepath.Join(fx.root, ".long.worktreeinclude")
+	longInclude := filepath.Join(fx.wt, ".long.worktreeinclude")
 	longPattern := strings.Repeat("a", 70*1024)
 	writeFile(t, longInclude, longPattern+"\n.env\n")
 
@@ -344,6 +294,12 @@ func TestApplyDryRunVerboseOutput(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "INCLUDE file:") {
 		t.Fatalf("apply --dry-run output missing include status: %s", stdout)
+	}
+	if !strings.Contains(stdout, "origin=target") {
+		t.Fatalf("apply --dry-run output should label relative include origin as target: %s", stdout)
+	}
+	if strings.Contains(stdout, "origin=source") {
+		t.Fatalf("apply --dry-run output should not label target-relative include as source: %s", stdout)
 	}
 }
 
@@ -398,7 +354,7 @@ func TestApplyQuietSuppressesPerFileActions(t *testing.T) {
 
 func TestApplyVerboseReportsNoMatches(t *testing.T) {
 	fx := setupFixture(t)
-	writeFile(t, filepath.Join(fx.root, ".empty.worktreeinclude"), "# comment only\n\n")
+	writeFile(t, filepath.Join(fx.wt, ".empty.worktreeinclude"), "# comment only\n\n")
 
 	stdout, stderr, code := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", ".empty.worktreeinclude", "--verbose")
 	if code != 0 {

@@ -91,6 +91,49 @@ func TestScrubRedirectingGitEnv(t *testing.T) {
 	}
 }
 
+func TestScrubCommandScopedGitConfigEnv(t *testing.T) {
+	in := []string{
+		"PATH=/usr/bin",
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=core.excludesFile",
+		"GIT_CONFIG_VALUE_0=/tmp/excludes",
+		"GIT_CONFIG_PARAMETERS='core.excludesfile'='/tmp/excludes'",
+		"GIT_CONFIG_GLOBAL=/tmp/gitconfig",
+		"GIT_TRACE=1",
+		"NOEQUAL",
+	}
+
+	out := scrubCommandScopedGitConfigEnv(in)
+	got := make(map[string]bool, len(out))
+	for _, kv := range out {
+		got[kv] = true
+	}
+
+	mustDrop := []string{
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=core.excludesFile",
+		"GIT_CONFIG_VALUE_0=/tmp/excludes",
+		"GIT_CONFIG_PARAMETERS='core.excludesfile'='/tmp/excludes'",
+	}
+	for _, kv := range mustDrop {
+		if got[kv] {
+			t.Fatalf("command-scoped config var should be removed: %q", kv)
+		}
+	}
+
+	mustKeep := []string{
+		"PATH=/usr/bin",
+		"GIT_CONFIG_GLOBAL=/tmp/gitconfig",
+		"GIT_TRACE=1",
+		"NOEQUAL",
+	}
+	for _, kv := range mustKeep {
+		if !got[kv] {
+			t.Fatalf("non-command-scoped var should be preserved: %q (got %v)", kv, out)
+		}
+	}
+}
+
 func TestRunnerRunTextScrubsGitEnv(t *testing.T) {
 	repo := t.TempDir()
 	runGit(t, repo, "init", "-q")

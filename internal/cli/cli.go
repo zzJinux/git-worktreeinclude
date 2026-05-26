@@ -136,22 +136,23 @@ func (a *App) runApply(ctx context.Context, cmd *ucli.Command) error {
 					result.IncludeFound,
 					result.IncludeOrigin,
 					result.IncludeMissingHint,
-					result.TargetIncludePath,
+					result.SourceIncludePath,
 					result.PatternCount,
 				),
 			)
 		}
 		if result.Summary.Matched == 0 {
 			writeln(a.stdout, "No matched ignored files.")
-			if !result.IncludeFound && result.IncludeMissingHint == engine.IncludeMissingHintSourceMissingTargetExists {
-				if result.TargetIncludePath != "" {
+			if !result.IncludeFound && result.IncludeMissingHint == engine.IncludeMissingHintTargetMissingSourceExists {
+				if result.SourceIncludePath != "" {
 					writef(
 						a.stdout,
-						"Hint: include file was not found in source worktree and was found only at target path: %s\n",
-						result.TargetIncludePath,
+						"Hint: include file is missing from the target worktree but exists in the source at %s; copy or symlink it to %s\n",
+						result.SourceIncludePath,
+						result.ResolvedIncludePath,
 					)
 				} else {
-					writeln(a.stdout, "Hint: include file was not found in source worktree and exists only in target worktree.")
+					writeln(a.stdout, "Hint: include file is missing from the target worktree but exists in the source worktree.")
 				}
 			}
 		}
@@ -262,23 +263,23 @@ func formatActionLine(action engine.Action, force bool) string {
 	}
 }
 
-func formatIncludeStatusLine(path string, found bool, origin, hint, targetPath string, patternCount int) string {
+func formatIncludeStatusLine(path string, found bool, origin, hint, sourceIncludePath string, patternCount int) string {
 	if found {
-		originLabel := engine.IncludeOriginSource
-		if origin == engine.IncludeOriginExplicit {
-			originLabel = engine.IncludeOriginExplicit
+		originLabel := origin
+		if originLabel == "" {
+			originLabel = engine.IncludeOriginTarget
 		}
 		return fmt.Sprintf("INCLUDE file: %s (origin=%s, patterns=%d)", path, originLabel, patternCount)
 	}
 
-	if hint == engine.IncludeMissingHintSourceMissingTargetExists {
-		if targetPath != "" {
-			return fmt.Sprintf("INCLUDE file: %s (not found in source; found at target path %s; no-op)", path, targetPath)
+	if hint == engine.IncludeMissingHintTargetMissingSourceExists {
+		if sourceIncludePath != "" {
+			return fmt.Sprintf("INCLUDE file: %s (not found at target; found in source at %s; no-op)", path, sourceIncludePath)
 		}
-		return fmt.Sprintf("INCLUDE file: %s (not found in source; target has include file; no-op)", path)
+		return fmt.Sprintf("INCLUDE file: %s (not found at target; source has include file; no-op)", path)
 	}
 
-	return fmt.Sprintf("INCLUDE file: %s (not found in source; no-op)", path)
+	return fmt.Sprintf("INCLUDE file: %s (not found; no-op)", path)
 }
 
 func currentWorkdir() (string, error) {

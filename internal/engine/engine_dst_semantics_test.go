@@ -279,7 +279,7 @@ func TestDSTSemantics_CustomIncludeFileIsNotSelfExcluded(t *testing.T) {
 	// excluded — but not by the hard rule).
 	fx := setupDSTFixture(t)
 
-	writeFile(t, filepath.Join(fx.dst, ".gitignore"), ".alt-include\n")
+	writeFile(t, filepath.Join(fx.dst, ".gitignore"), ".alt-include\n.env\n")
 	writeFile(t, filepath.Join(fx.dst, ".alt-include"), ".env\n")
 	writeFile(t, filepath.Join(fx.src, ".env"), "ENV\n")
 
@@ -315,6 +315,9 @@ func TestDSTSemantics_IncludeResolvedAtDSTNotSRC(t *testing.T) {
 	if !res.IncludeFound {
 		t.Fatalf("expected IncludeFound=true (DST has .worktreeinclude)")
 	}
+	if res.IncludeOrigin != IncludeOriginTarget {
+		t.Fatalf("expected target include origin, got %q", res.IncludeOrigin)
+	}
 	if _, err := os.Stat(filepath.Join(fx.dst, ".env")); err != nil {
 		t.Fatalf(".env should be copied; stat err=%v", err)
 	}
@@ -339,6 +342,12 @@ func TestDSTSemantics_NoopWhenDSTIncludeMissingEvenIfSRCHasOne(t *testing.T) {
 	}
 	if res.IncludeFound {
 		t.Fatalf("expected IncludeFound=false when DST/.worktreeinclude missing")
+	}
+	if res.IncludeMissingHint != IncludeMissingHintTargetMissingSourceExists {
+		t.Fatalf("expected target-missing-source-exists hint, got %q", res.IncludeMissingHint)
+	}
+	if res.SourceIncludePath == "" {
+		t.Fatalf("expected SourceIncludePath to point at SRC's include file")
 	}
 	if res.Summary.Matched != 0 || res.Summary.Copied != 0 || len(res.Actions) != 0 {
 		t.Fatalf("expected no-op summary, got %+v actions=%v", res.Summary, res.Actions)

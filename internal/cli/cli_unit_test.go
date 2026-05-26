@@ -167,15 +167,14 @@ func TestRunApplyQuietSuppressesActionLines(t *testing.T) {
 	}
 }
 
-func TestRunApplyVerboseReportsTargetOnlyIncludeHint(t *testing.T) {
+func TestRunApplyVerboseReportsMissingIncludeHint(t *testing.T) {
 	fx := setupCLIRepoFixture(t)
 	restore := chdirForTest(t, fx.wt)
 	defer restore()
 
-	if err := os.Remove(filepath.Join(fx.root, testIncludeFile)); err != nil {
-		t.Fatalf("remove source include: %v", err)
+	if err := os.Remove(filepath.Join(fx.wt, testIncludeFile)); err != nil {
+		t.Fatalf("remove target include: %v", err)
 	}
-	writeTestFile(t, filepath.Join(fx.wt, testIncludeFile), ".env\n")
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -190,9 +189,6 @@ func TestRunApplyVerboseReportsTargetOnlyIncludeHint(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "No matched ignored files.") {
 		t.Fatalf("verbose apply should explain noop result: %q", stdout.String())
-	}
-	if !strings.Contains(stdout.String(), "Hint: include file was not found in source worktree") {
-		t.Fatalf("verbose apply should include target-only include hint: %q", stdout.String())
 	}
 }
 

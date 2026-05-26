@@ -50,6 +50,7 @@ type Result struct {
 	IncludeOrigin       string `json:"-"`
 	IncludeMissingHint  string `json:"-"`
 	TargetIncludePath   string `json:"-"`
+	SourceIncludePath   string `json:"-"`
 	PatternCount        int    `json:"-"`
 }
 
@@ -104,16 +105,17 @@ type prepared struct {
 	includeOrigin      string
 	includeMissingHint string
 	targetIncludePath  string
+	sourceIncludePath  string
 	patternCount       int
 	matched            []string
 }
 
 const (
-	IncludeOriginSource   = "source"
+	IncludeOriginTarget   = "target"
 	IncludeOriginExplicit = "explicit"
 
-	IncludeMissingHintSourceMissing             = "source_missing"
-	IncludeMissingHintSourceMissingTargetExists = "source_missing_target_exists"
+	IncludeMissingHintTargetMissing             = "target_missing"
+	IncludeMissingHintTargetMissingSourceExists = "target_missing_source_exists"
 )
 
 func (e *Engine) Apply(ctx context.Context, cwd string, opts ApplyOptions) (Result, int, error) {
@@ -151,6 +153,7 @@ func (e *Engine) executePrepared(prep prepared, dryRun, force bool) (Result, int
 		IncludeOrigin:       prep.includeOrigin,
 		IncludeMissingHint:  prep.includeMissingHint,
 		TargetIncludePath:   prep.targetIncludePath,
+		SourceIncludePath:   prep.sourceIncludePath,
 		PatternCount:        prep.patternCount,
 		Summary: Summary{
 			Matched: len(prep.matched),
@@ -310,32 +313,34 @@ func (e *Engine) prepare(ctx context.Context, cwd, fromOpt, includeOpt string) (
 		includeArg: includeArg,
 	}
 
-	// AITODO(dst-sot): flip include resolution to be DST-relative — relative
-	// includeArg should join targetRoot, ensurePathWithinRoot should be
-	// against targetRoot, and the "missing source / target exists" hint
-	// inverts. See internal/engine/eligibility.go.
+	// --include resolves at DST (the source of truth). Absolute paths must
+	// also be inside DST root, never SRC.
 	includePath := includeArg
 	if !filepath.IsAbs(includePath) {
-		includePath = filepath.Join(sourceRoot, includePath)
-		prep.includeOrigin = IncludeOriginSource
-		prep.targetIncludePath = filepath.Clean(filepath.Join(targetRoot, includeArg))
+		includePath = filepath.Join(targetRoot, includePath)
+		prep.includeOrigin = IncludeOriginTarget
 	} else {
 		prep.includeOrigin = IncludeOriginExplicit
 	}
 
 	includePath = filepath.Clean(includePath)
-	if err := ensurePathWithinRoot(sourceRoot, includePath); err != nil {
-		return prepared{}, &CLIError{Code: exitcode.Env, Msg: "include path must be inside source repository root", Err: err}
+	if err := ensurePathWithinRoot(targetRoot, includePath); err != nil {
+		return prepared{}, &CLIError{Code: exitcode.Env, Msg: "include path must be inside target repository root", Err: err}
 	}
 	prep.includePath = includePath
+	prep.targetIncludePath = includePath
 
 	info, err := os.Stat(includePath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			prep.includeMissingHint = IncludeMissingHintSourceMissing
-			if prep.includeOrigin == IncludeOriginSource && prep.targetIncludePath != "" {
-				if targetInfo, targetErr := os.Lstat(prep.targetIncludePath); targetErr == nil && !targetInfo.IsDir() {
-					prep.includeMissingHint = IncludeMissingHintSourceMissingTargetExists
+			prep.includeMissingHint = IncludeMissingHintTargetMissing
+			// If the user kept their include file at SRC (the old DST-flipped
+			// layout), surface that so they know where to move/copy it from.
+			if prep.includeOrigin == IncludeOriginTarget {
+				srcGuess := filepath.Clean(filepath.Join(sourceRoot, includeArg))
+				if srcInfo, srcErr := os.Lstat(srcGuess); srcErr == nil && !srcInfo.IsDir() {
+					prep.includeMissingHint = IncludeMissingHintTargetMissingSourceExists
+					prep.sourceIncludePath = srcGuess
 				}
 			}
 			return prep, nil
@@ -353,15 +358,11 @@ func (e *Engine) prepare(ctx context.Context, cwd, fromOpt, includeOpt string) (
 	prep.patternCount = patternCount
 	prep.includeFound = true
 
-	ignored, err := e.listIgnored(ctx, sourceRoot, "", true)
+	matched, err := e.computeEligible(ctx, sourceRoot, targetRoot, includePath)
 	if err != nil {
 		return prepared{}, err
 	}
-	included, err := e.listIgnored(ctx, sourceRoot, includePath, false)
-	if err != nil {
-		return prepared{}, err
-	}
-	prep.matched = intersectPaths(ignored, included)
+	prep.matched = matched
 	return prep, nil
 }
 
@@ -433,29 +434,6 @@ func (e *Engine) assertSameRepository(ctx context.Context, targetRoot, sourceRoo
 		return &CLIError{Code: exitcode.Env, Msg: "source and target are not from the same repository", Err: nil}
 	}
 	return nil
-}
-
-func (e *Engine) listIgnored(ctx context.Context, repoRoot, includePath string, excludeStandard bool) ([]string, error) {
-	args := []string{"ls-files", "-o", "-i", "-z"}
-	if excludeStandard {
-		args = append(args, "--exclude-standard")
-	}
-	if includePath != "" {
-		args = append(args, "-X", includePath)
-	}
-	out, err := e.git.Run(ctx, repoRoot, args...)
-	if err != nil {
-		msg := "failed to list ignored files"
-		if includePath != "" {
-			msg = "failed to apply include patterns"
-		}
-		return nil, &CLIError{Code: exitcode.Env, Msg: msg, Err: err}
-	}
-	paths, err := parseNULPaths(out)
-	if err != nil {
-		return nil, &CLIError{Code: exitcode.Env, Msg: "failed to parse ignored file list", Err: err}
-	}
-	return paths, nil
 }
 
 func countPatterns(includePath string) (int, error) {
