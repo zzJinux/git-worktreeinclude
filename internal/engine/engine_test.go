@@ -126,19 +126,10 @@ func TestFilesSame(t *testing.T) {
 }
 
 func TestCountPatternsSupportsLongLine(t *testing.T) {
-	dir := t.TempDir()
-	includePath := filepath.Join(dir, ".worktreeinclude")
-
 	longLine := strings.Repeat("a", 70*1024)
 	content := "# comment\n\n" + longLine + "\n"
-	if err := os.WriteFile(includePath, []byte(content), 0o644); err != nil {
-		t.Fatalf("write include file: %v", err)
-	}
 
-	count, err := countPatterns(includePath)
-	if err != nil {
-		t.Fatalf("countPatterns returned error: %v", err)
-	}
+	count := countPatterns([]byte(content))
 	if count != 1 {
 		t.Fatalf("expected count 1, got %d", count)
 	}

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,9 +15,11 @@ import (
 )
 
 type App struct {
-	stdout io.Writer
-	stderr io.Writer
-	engine *engine.Engine
+	stdout      io.Writer
+	stderr      io.Writer
+	stdin       io.Reader
+	stdoutIsTTY bool
+	engine      *engine.Engine
 }
 
 // Version is injected at build time via ldflags. Default is for local builds.
@@ -26,10 +27,27 @@ var Version = "dev"
 
 func New(stdout, stderr io.Writer) *App {
 	return &App{
-		stdout: stdout,
-		stderr: stderr,
-		engine: engine.NewEngine(),
+		stdout:      stdout,
+		stderr:      stderr,
+		stdin:       os.Stdin,
+		stdoutIsTTY: isTTY(stdout),
+		engine:      engine.NewEngine(),
 	}
+}
+
+// isTTY reports whether w is an interactive terminal. Anything that is not an
+// *os.File (e.g. a test buffer) is treated as non-TTY so machine output is the
+// default in non-interactive contexts.
+func isTTY(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return info.Mode()&os.ModeCharDevice != 0
 }
 
 func (a *App) Run(args []string) int {
@@ -59,6 +77,7 @@ func (a *App) newRootCommand() *ucli.Command {
 		ExitErrHandler: a.handleExitError,
 		Commands: []*ucli.Command{
 			a.newApplyCommand(),
+			a.newSchemaCommand(),
 		},
 	}
 }
@@ -70,10 +89,12 @@ func (a *App) newApplyCommand() *ucli.Command {
 		OnUsageError: a.onUsageError,
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "from", Value: "auto", Usage: "source worktree path or 'auto'"},
-			&ucli.StringFlag{Name: "include", Value: ".worktreeinclude", Usage: "path to include file", TakesFile: true},
+			&ucli.StringFlag{Name: "include", Value: ".worktreeinclude", Usage: "path to include file, or '-' to read patterns from stdin", TakesFile: true},
+			&ucli.StringFlag{Name: "output", Usage: "output mode: human, json, or ndjson (defaults to json when stdout is not a TTY)"},
+			&ucli.StringFlag{Name: "fields", Usage: "comma-separated action fields to emit (op,path,status)"},
 			&ucli.BoolFlag{Name: "dry-run", Usage: "show planned actions without copying"},
 			&ucli.BoolFlag{Name: "force", Usage: "overwrite differing target files"},
-			&ucli.BoolFlag{Name: "json", Usage: "emit JSON output"},
+			&ucli.BoolFlag{Name: "json", Usage: "shorthand for --output json"},
 			&ucli.BoolFlag{Name: "quiet", Usage: "suppress human-readable output"},
 			&ucli.BoolFlag{Name: "verbose", Usage: "enable verbose output"},
 		},
@@ -93,6 +114,8 @@ func (a *App) runApply(ctx context.Context, cmd *ucli.Command) error {
 	jsonOut := cmd.Bool("json")
 	quiet := cmd.Bool("quiet")
 	verbose := cmd.Bool("verbose")
+	outputFlag := cmd.String("output")
+	fieldsFlag := cmd.String("fields")
 
 	if quiet && verbose {
 		return a.onUsageError(ctx, cmd, errors.New("--quiet and --verbose cannot be used together"), true)
@@ -101,92 +124,68 @@ func (a *App) runApply(ctx context.Context, cmd *ucli.Command) error {
 		return a.onUsageError(ctx, cmd, errors.New("--from must not be empty"), true)
 	}
 
-	wd, err := currentWorkdir()
+	mode, err := resolveOutputMode(outputFlag, jsonOut, a.stdoutIsTTY)
 	if err != nil {
-		return ucli.Exit(err.Error(), exitcode.Env)
+		return a.onUsageError(ctx, cmd, err, true)
 	}
 
-	result, code, err := a.engine.Apply(ctx, wd, engine.ApplyOptions{
+	fields, err := parseFields(fieldsFlag)
+	if err != nil {
+		return a.fail(mode, exitcode.Args, err.Error())
+	}
+	if len(fields) > 0 && !isMachineMode(mode) {
+		return a.onUsageError(ctx, cmd, errors.New("--fields requires --output json or ndjson"), true)
+	}
+
+	applyOpts := engine.ApplyOptions{
 		From:    from,
 		Include: include,
 		DryRun:  dryRun,
 		Force:   force,
-	})
+	}
+	if include == "-" {
+		applyOpts.IncludeStdin = true
+		applyOpts.IncludeReader = a.stdin
+	}
+
+	wd, err := currentWorkdir()
 	if err != nil {
-		return ucli.Exit(err, code)
+		return a.fail(mode, exitcode.Env, err.Error())
 	}
 
-	if jsonOut {
-		enc := json.NewEncoder(a.stdout)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(result); err != nil {
-			return ucli.Exit(fmt.Sprintf("failed to write JSON: %v", err), exitcode.Internal)
-		}
-		return exitWithCode(code)
+	result, code, err := a.engine.Apply(ctx, wd, applyOpts)
+	if err != nil {
+		return a.fail(mode, code, err.Error())
 	}
 
-	if !quiet {
-		writef(a.stdout, "APPLY from: %s\n", result.From)
-		writef(a.stdout, "APPLY to:   %s\n", result.To)
-		if verbose {
-			writeln(
-				a.stdout,
-				formatIncludeStatusLine(
-					result.ResolvedIncludePath,
-					result.IncludeFound,
-					result.IncludeOrigin,
-					result.IncludeMissingHint,
-					result.SourceIncludePath,
-					result.PatternCount,
-				),
-			)
+	switch mode {
+	case outputJSON:
+		if err := renderJSON(a.stdout, result, fields); err != nil {
+			return a.fail(mode, exitcode.Internal, fmt.Sprintf("failed to write JSON: %v", err))
 		}
-		if result.Summary.Matched == 0 {
-			writeln(a.stdout, "No matched ignored files.")
-			if !result.IncludeFound && result.IncludeMissingHint == engine.IncludeMissingHintTargetMissingSourceExists {
-				if result.SourceIncludePath != "" {
-					writef(
-						a.stdout,
-						"Hint: include file is missing from the target worktree but exists in the source at %s; copy or symlink it to %s\n",
-						result.SourceIncludePath,
-						result.ResolvedIncludePath,
-					)
-				} else {
-					writeln(a.stdout, "Hint: include file is missing from the target worktree but exists in the source worktree.")
-				}
-			}
+	case outputNDJSON:
+		if err := renderNDJSON(a.stdout, result, fields); err != nil {
+			return a.fail(mode, exitcode.Internal, fmt.Sprintf("failed to write NDJSON: %v", err))
 		}
-		for _, action := range result.Actions {
-			writeln(a.stdout, formatActionLine(action, force))
-		}
-		if verbose || result.Summary.Matched > 0 {
-			if dryRun {
-				writef(
-					a.stdout,
-					"SUMMARY matched=%d copy_planned=%d skipped_same=%d skipped_missing_src=%d conflicts=%d errors=%d\n",
-					result.Summary.Matched,
-					result.Summary.CopyPlanned,
-					result.Summary.SkippedSame,
-					result.Summary.SkippedMissingSrc,
-					result.Summary.Conflicts,
-					result.Summary.Errors,
-				)
-			} else {
-				writef(
-					a.stdout,
-					"SUMMARY matched=%d copied=%d skipped_same=%d skipped_missing_src=%d conflicts=%d errors=%d\n",
-					result.Summary.Matched,
-					result.Summary.Copied,
-					result.Summary.SkippedSame,
-					result.Summary.SkippedMissingSrc,
-					result.Summary.Conflicts,
-					result.Summary.Errors,
-				)
-			}
+	default: // human
+		if !quiet {
+			renderHuman(a.stdout, result, force, dryRun, verbose)
 		}
 	}
 
 	return exitWithCode(code)
+}
+
+// fail reports a runtime error. In a machine output mode it writes a structured
+// error envelope to stderr (stdout stays reserved for data) and returns a
+// silent exit. In human mode it returns the error for the default handler to
+// print as prose.
+func (a *App) fail(mode string, code int, message string) error {
+	if isMachineMode(mode) {
+		writeErrorEnvelope(a.stderr, code, message)
+		return ucli.Exit("", code)
+	}
+	return ucli.Exit(message, code)
 }
 
 func (a *App) handleExitError(_ context.Context, _ *ucli.Command, err error) {

@@ -59,6 +59,12 @@ type ApplyOptions struct {
 	Include string
 	DryRun  bool
 	Force   bool
+
+	// IncludeStdin, when set, makes the engine read include patterns from
+	// IncludeReader instead of from a file on disk. Callers set this when the
+	// user passes `--include -`. IncludeReader must be non-nil in that case.
+	IncludeStdin  bool
+	IncludeReader io.Reader
 }
 
 type Engine struct {
@@ -113,13 +119,14 @@ type prepared struct {
 const (
 	IncludeOriginTarget   = "target"
 	IncludeOriginExplicit = "explicit"
+	IncludeOriginStdin    = "stdin"
 
 	IncludeMissingHintTargetMissing             = "target_missing"
 	IncludeMissingHintTargetMissingSourceExists = "target_missing_source_exists"
 )
 
 func (e *Engine) Apply(ctx context.Context, cwd string, opts ApplyOptions) (Result, int, error) {
-	prep, err := e.prepare(ctx, cwd, opts.From, opts.Include)
+	prep, err := e.prepare(ctx, cwd, opts)
 	if err != nil {
 		return Result{}, errorCode(err), err
 	}
@@ -281,18 +288,18 @@ func (e *Engine) executePrepared(prep prepared, dryRun, force bool) (Result, int
 	return result, exitcode.OK
 }
 
-func (e *Engine) prepare(ctx context.Context, cwd, fromOpt, includeOpt string) (prepared, error) {
+func (e *Engine) prepare(ctx context.Context, cwd string, opts ApplyOptions) (prepared, error) {
 	targetRoot, err := e.discoverRepoRoot(ctx, cwd)
 	if err != nil {
 		return prepared{}, err
 	}
 
-	includeArg := includeOpt
+	includeArg := opts.Include
 	if includeArg == "" {
 		includeArg = ".worktreeinclude"
 	}
 
-	fromMode := fromOpt
+	fromMode := opts.From
 	if fromMode == "" {
 		fromMode = "auto"
 	}
@@ -311,6 +318,10 @@ func (e *Engine) prepare(ctx context.Context, cwd, fromOpt, includeOpt string) (
 		sourceRoot: sourceRoot,
 		fromMode:   fromMode,
 		includeArg: includeArg,
+	}
+
+	if opts.IncludeStdin {
+		return e.prepareFromStdin(ctx, prep, opts.IncludeReader)
 	}
 
 	// --include resolves at DST (the source of truth). Absolute paths must
@@ -351,20 +362,55 @@ func (e *Engine) prepare(ctx context.Context, cwd, fromOpt, includeOpt string) (
 		return prepared{}, &CLIError{Code: exitcode.Env, Msg: "include path is a directory", Err: nil}
 	}
 
-	patternCount, err := countPatterns(includePath)
+	includeBody, err := os.ReadFile(includePath)
 	if err != nil {
-		return prepared{}, &CLIError{Code: exitcode.Env, Msg: "failed to parse include file", Err: err}
+		return prepared{}, &CLIError{Code: exitcode.Env, Msg: "failed to read include file", Err: err}
 	}
-	prep.patternCount = patternCount
+
+	return e.finalizePrepared(ctx, prep, includeBody)
+}
+
+// prepareFromStdin builds the prepared plan from include patterns read on
+// stdin (`--include -`). The include is always "found" — an empty stream is a
+// well-formed include with zero patterns, not a missing file — so there is no
+// missing-include hint path here.
+func (e *Engine) prepareFromStdin(ctx context.Context, prep prepared, r io.Reader) (prepared, error) {
+	if r == nil {
+		return prepared{}, &CLIError{Code: exitcode.Internal, Msg: "stdin reader is nil", Err: nil}
+	}
+	prep.includeOrigin = IncludeOriginStdin
+	prep.includePath = "-"
+	prep.targetIncludePath = "-"
+
+	includeBody, err := io.ReadAll(io.LimitReader(r, maxStdinIncludeBytes+1))
+	if err != nil {
+		return prepared{}, &CLIError{Code: exitcode.Env, Msg: "failed to read include patterns from stdin", Err: err}
+	}
+	if len(includeBody) > maxStdinIncludeBytes {
+		return prepared{}, &CLIError{Code: exitcode.Args, Msg: "stdin include input exceeds size limit", Err: nil}
+	}
+
+	return e.finalizePrepared(ctx, prep, includeBody)
+}
+
+// finalizePrepared completes a prepared plan from an in-memory include body,
+// shared by the file and stdin paths.
+func (e *Engine) finalizePrepared(ctx context.Context, prep prepared, includeBody []byte) (prepared, error) {
+	prep.patternCount = countPatterns(includeBody)
 	prep.includeFound = true
 
-	matched, err := e.computeEligible(ctx, sourceRoot, targetRoot, includePath)
+	matched, err := e.computeEligible(ctx, prep.sourceRoot, prep.targetRoot, includeBody)
 	if err != nil {
 		return prepared{}, err
 	}
 	prep.matched = matched
 	return prep, nil
 }
+
+// maxStdinIncludeBytes bounds how much include text the engine will read from
+// stdin, defending against an unbounded or hostile stream. 4 MiB is far above
+// any realistic .worktreeinclude.
+const maxStdinIncludeBytes = 4 << 20
 
 // discoverRepoRoot resolves the target worktree from the caller's environment.
 // Unlike repoRoot, it inherits redirecting GIT_* vars so the user's GIT_DIR /
@@ -436,16 +482,8 @@ func (e *Engine) assertSameRepository(ctx context.Context, targetRoot, sourceRoo
 	return nil
 }
 
-func countPatterns(includePath string) (int, error) {
-	f, err := os.Open(includePath)
-	if err != nil {
-		return 0, err
-	}
-	defer func() {
-		_ = f.Close()
-	}()
-
-	s := bufio.NewScanner(f)
+func countPatterns(includeBody []byte) int {
+	s := bufio.NewScanner(bytes.NewReader(includeBody))
 	s.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	count := 0
 	for s.Scan() {
@@ -455,10 +493,7 @@ func countPatterns(includePath string) (int, error) {
 		}
 		count++
 	}
-	if err := s.Err(); err != nil {
-		return 0, err
-	}
-	return count, nil
+	return count
 }
 
 type worktreeEntry struct {

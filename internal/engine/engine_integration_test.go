@@ -375,6 +375,62 @@ func TestEngineApplyDryRunCopyPlanned(t *testing.T) {
 	}
 }
 
+func TestEngineApplyIncludeFromStdin(t *testing.T) {
+	fx := setupEngineFixture(t)
+	e := NewEngine()
+
+	res, code, err := e.Apply(context.Background(), fx.wt, ApplyOptions{
+		From:          "auto",
+		Include:       "-",
+		DryRun:        true,
+		IncludeStdin:  true,
+		IncludeReader: strings.NewReader(".env\n"),
+	})
+	if err != nil {
+		t.Fatalf("Apply with stdin returned error: %v", err)
+	}
+	if code != exitcode.OK {
+		t.Fatalf("Apply exit code = %d, want %d", code, exitcode.OK)
+	}
+	if res.IncludeFile != "-" {
+		t.Fatalf("expected include_file=-, got %q", res.IncludeFile)
+	}
+	if res.IncludeOrigin != IncludeOriginStdin {
+		t.Fatalf("expected origin stdin, got %q", res.IncludeOrigin)
+	}
+	if res.Summary.Matched != 1 || res.Summary.CopyPlanned != 1 {
+		t.Fatalf("expected exactly .env planned from stdin, got %+v", res.Summary)
+	}
+	if len(res.Actions) != 1 || res.Actions[0].Path != ".env" {
+		t.Fatalf("expected only .env action, got %+v", res.Actions)
+	}
+}
+
+func TestEngineApplyEmptyStdinIsNoop(t *testing.T) {
+	fx := setupEngineFixture(t)
+	e := NewEngine()
+
+	res, code, err := e.Apply(context.Background(), fx.wt, ApplyOptions{
+		From:          "auto",
+		Include:       "-",
+		DryRun:        true,
+		IncludeStdin:  true,
+		IncludeReader: strings.NewReader(""),
+	})
+	if err != nil {
+		t.Fatalf("Apply with empty stdin returned error: %v", err)
+	}
+	if code != exitcode.OK {
+		t.Fatalf("Apply exit code = %d, want %d", code, exitcode.OK)
+	}
+	if !res.IncludeFound {
+		t.Fatalf("empty stdin should be a found-but-empty include, not missing")
+	}
+	if res.Summary.Matched != 0 || len(res.Actions) != 0 {
+		t.Fatalf("expected noop for empty stdin, got %+v", res.Summary)
+	}
+}
+
 func TestErrorCodeFromCLIError(t *testing.T) {
 	err := &CLIError{Code: exitcode.Env, Msg: "x"}
 	if got := errorCode(err); got != exitcode.Env {

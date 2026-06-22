@@ -273,7 +273,7 @@ func TestApplyWithLongIncludeLine(t *testing.T) {
 
 func TestApplyDryRunVerboseOutput(t *testing.T) {
 	fx := setupFixture(t)
-	stdout, _, code := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", testIncludeFile, "--dry-run", "--verbose")
+	stdout, _, code := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", testIncludeFile, "--output", "human", "--dry-run", "--verbose")
 	if code != 0 {
 		t.Fatalf("apply --dry-run --verbose exit code = %d", code)
 	}
@@ -340,7 +340,7 @@ func TestApplyDryRunJSON(t *testing.T) {
 func TestApplyQuietSuppressesPerFileActions(t *testing.T) {
 	fx := setupFixture(t)
 
-	stdout, stderr, code := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", testIncludeFile, "--quiet")
+	stdout, stderr, code := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", testIncludeFile, "--output", "human", "--quiet")
 	if code != 0 {
 		t.Fatalf("apply --quiet exit code = %d stderr=%s", code, stderr)
 	}
@@ -356,7 +356,7 @@ func TestApplyVerboseReportsNoMatches(t *testing.T) {
 	fx := setupFixture(t)
 	writeFile(t, filepath.Join(fx.wt, ".empty.worktreeinclude"), "# comment only\n\n")
 
-	stdout, stderr, code := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", ".empty.worktreeinclude", "--verbose")
+	stdout, stderr, code := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", ".empty.worktreeinclude", "--output", "human", "--verbose")
 	if code != 0 {
 		t.Fatalf("apply --verbose exit code = %d stderr=%s", code, stderr)
 	}
@@ -552,9 +552,20 @@ func writeFile(t *testing.T, path, content string) {
 
 func runCmd(t *testing.T, dir string, env []string, name string, args ...string) (stdout string, stderr string, exitCode int) {
 	t.Helper()
+	return runCmdCore(t, dir, env, "", name, args...)
+}
+
+// runCmdCore runs name with the given env overrides and stdin payload (empty
+// for none), returning stdout, stderr, and the exit code. runCmd and
+// runCmdStdin are thin wrappers over it.
+func runCmdCore(t *testing.T, dir string, env []string, stdin, name string, args ...string) (stdout string, stderr string, exitCode int) {
+	t.Helper()
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	cmd.Env = mergeEnv(os.Environ(), env)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 
 	var out bytes.Buffer
 	var errBuf bytes.Buffer

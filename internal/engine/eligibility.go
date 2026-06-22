@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -69,22 +68,14 @@ func (e *Engine) checkIgnoredAtDST(ctx context.Context, dstRoot string, paths []
 }
 
 // matchAgainstInclude returns the subset of paths matched by the patterns in
-// includePath (DST/.worktreeinclude). Implemented via the scratch-repo trick:
-// a throwaway repo whose .gitignore is a copy of includePath, then queried
-// with `git check-ignore --no-index --stdin -z`. Reusing git's matcher gives
-// full gitignore-syntax fidelity (`!`, anchors, `**`, comments) at zero new
-// dependency cost.
-func (e *Engine) matchAgainstInclude(ctx context.Context, includePath string, paths []string) ([]string, error) {
+// includeBody (the DST/.worktreeinclude contents). Implemented via the
+// scratch-repo trick: a throwaway repo whose .gitignore is a copy of the
+// include body, then queried with `git check-ignore --no-index --stdin -z`.
+// Reusing git's matcher gives full gitignore-syntax fidelity (`!`, anchors,
+// `**`, comments) at zero new dependency cost.
+func (e *Engine) matchAgainstInclude(ctx context.Context, includeBody []byte, paths []string) ([]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
-	}
-
-	includeBody, err := os.ReadFile(includePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, &CLIError{Code: exitcode.Env, Msg: "failed to read include file", Err: err}
 	}
 
 	tmp, err := os.MkdirTemp("", "wtinc-match-")
@@ -131,7 +122,7 @@ func (e *Engine) listTrackedAtDST(ctx context.Context, dstRoot string) ([]string
 	return parseNULPaths(out)
 }
 
-func (e *Engine) computeEligible(ctx context.Context, srcRoot, dstRoot, includePath string) ([]string, error) {
+func (e *Engine) computeEligible(ctx context.Context, srcRoot, dstRoot string, includeBody []byte) ([]string, error) {
 	universe, err := e.enumerateSRCUniverse(ctx, srcRoot)
 	if err != nil {
 		return nil, err
@@ -140,10 +131,7 @@ func (e *Engine) computeEligible(ctx context.Context, srcRoot, dstRoot, includeP
 	// Augment with literal-looking paths from the include file so that DST
 	// can still report "eligible but missing at SRC" when a user pins a
 	// concrete path that does not exist in SRC's working tree.
-	literals, err := literalPathsFromInclude(includePath)
-	if err != nil {
-		return nil, err
-	}
+	literals := literalPathsFromInclude(includeBody)
 	universe = unionPaths(universe, literals)
 	if len(universe) == 0 {
 		return nil, nil
@@ -153,7 +141,7 @@ func (e *Engine) computeEligible(ctx context.Context, srcRoot, dstRoot, includeP
 	// include pattern set, while gi_dst walks DST's full gitignore stack.
 	// Match against the include first, then only feed survivors to the
 	// gitignore check.
-	wi, err := e.matchAgainstInclude(ctx, includePath, universe)
+	wi, err := e.matchAgainstInclude(ctx, includeBody, universe)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +165,7 @@ func (e *Engine) computeEligible(ctx context.Context, srcRoot, dstRoot, includeP
 }
 
 // literalPathsFromInclude returns plain (non-pattern) paths listed in the
-// include file. The result is best-effort: it lets the engine report
+// include body. The result is best-effort: it lets the engine report
 // "eligible but missing at SRC" for paths a user pinned literally that do
 // not yet exist in SRC's working tree.
 //
@@ -186,19 +174,8 @@ func (e *Engine) computeEligible(ctx context.Context, srcRoot, dstRoot, includeP
 // backslash escapes) are skipped — those paths will still be matched via
 // check-ignore against the SRC-enumerated universe when the underlying file
 // exists, and silently dropped when it does not.
-func literalPathsFromInclude(includePath string) ([]string, error) {
-	f, err := os.Open(includePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, &CLIError{Code: exitcode.Env, Msg: "failed to read include file", Err: err}
-	}
-	defer func() {
-		_ = f.Close()
-	}()
-
-	s := bufio.NewScanner(f)
+func literalPathsFromInclude(includeBody []byte) []string {
+	s := bufio.NewScanner(bytes.NewReader(includeBody))
 	s.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	out := make([]string, 0)
 	for s.Scan() {
@@ -228,10 +205,7 @@ func literalPathsFromInclude(includePath string) ([]string, error) {
 		}
 		out = append(out, norm)
 	}
-	if err := s.Err(); err != nil {
-		return nil, &CLIError{Code: exitcode.Env, Msg: "failed to parse include file", Err: err}
-	}
-	return out, nil
+	return out
 }
 
 func unionPaths(a, b []string) []string {

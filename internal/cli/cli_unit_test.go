@@ -155,7 +155,7 @@ func TestRunApplyQuietSuppressesActionLines(t *testing.T) {
 	var stderr bytes.Buffer
 	app := New(&stdout, &stderr)
 
-	code := app.Run([]string{"apply", "--from", "auto", "--include", testIncludeFile, "--quiet"})
+	code := app.Run([]string{"apply", "--from", "auto", "--include", testIncludeFile, "--output", "human", "--quiet"})
 	if code != exitcode.OK {
 		t.Fatalf("Run returned %d, want %d, stderr=%q", code, exitcode.OK, stderr.String())
 	}
@@ -180,7 +180,7 @@ func TestRunApplyVerboseReportsMissingIncludeHint(t *testing.T) {
 	var stderr bytes.Buffer
 	app := New(&stdout, &stderr)
 
-	code := app.Run([]string{"apply", "--from", "auto", "--include", testIncludeFile, "--verbose"})
+	code := app.Run([]string{"apply", "--from", "auto", "--include", testIncludeFile, "--output", "human", "--verbose"})
 	if code != exitcode.OK {
 		t.Fatalf("Run returned %d, want %d, stderr=%q", code, exitcode.OK, stderr.String())
 	}
