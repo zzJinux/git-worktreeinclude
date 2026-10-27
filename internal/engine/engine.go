@@ -694,6 +694,7 @@ func cloneToTemp(parent, srcPath string) (string, error) {
 	}
 	tmpName := filepath.Join(parent, ".git-worktreeinclude-clone-"+hex.EncodeToString(buf[:]))
 	if err := cloneFile(srcPath, tmpName); err != nil {
+		_ = os.Remove(tmpName)
 		return "", err
 	}
 	return tmpName, nil

@@ -92,6 +92,7 @@ git-worktreeinclude apply [--from auto|<path>] [--include <path>|-] [--output hu
 
 Safe defaults:
 
+- Copies prefer copy-on-write (APFS `clonefile` on macOS, `FICLONE` reflink on Linux) and fall back to a regular copy when the filesystem does not support it
 - Never overwrites files tracked at the target
 - Never deletes files
 - Never overwrites by default (differences become conflicts, exit code `3`)
