@@ -332,12 +332,11 @@ func scanPrefixes(includeBody []byte) (prefixes []string, ok bool) {
 // anchored positive pattern. The last segment is never part of the prefix,
 // even when literal, because it may name a file.
 func patternPrefix(pattern string) (string, bool) {
-	dirOnly := strings.TrimSuffix(pattern, "/")
 	// Under gitignore rules a pattern is anchored only by a slash other than
-	// a sole trailing one; an unanchored pattern matches at any depth.
-	if !strings.Contains(dirOnly, "/") {
-		return "", false
-	}
+	// a sole trailing one; an unanchored pattern matches at any depth. Such
+	// a pattern has no directory part left once the trailing slash and the
+	// last segment are dropped, so it falls through to the n == 0 case.
+	dirOnly := strings.TrimSuffix(pattern, "/")
 	segments := strings.Split(strings.TrimPrefix(dirOnly, "/"), "/")
 	segments = segments[:len(segments)-1]
 	n := 0
