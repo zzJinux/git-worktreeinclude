@@ -312,13 +312,15 @@ func scanPrefixes(includeBody []byte) (prefixes []string, ok bool) {
 		if line == "" {
 			continue
 		}
+		// Git decides comment and negation from the first byte, so
+		// whitespace elsewhere on such a line does not matter here.
+		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
+			continue
+		}
 		// Git keeps leading whitespace and strips only some trailing
 		// whitespace; do not guess which.
 		if line != strings.TrimSpace(line) {
 			return nil, false
-		}
-		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
-			continue
 		}
 		prefix, ok := patternPrefix(line)
 		if !ok {

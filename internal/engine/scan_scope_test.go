@@ -44,6 +44,9 @@ func TestScanPrefixesFromInclude(t *testing.T) {
 		{"trailing tab forces full scan", "src/a/b\t\n", nil},
 		{"bom forces full scan", "\ufeffsrc/a/b\n", nil},
 		{"backslash later stops prefix", "src/a\\ b/c\n", []string{"src"}},
+		{"comment with trailing space is skipped", "# note \nsrc/a/b\n", []string{"src/a"}},
+		{"negation with trailing space is skipped", "!x \nsrc/a/b\n", []string{"src/a"}},
+		{"indented hash is a pattern, not a comment", "  # x\nsrc/a/b\n", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

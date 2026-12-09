@@ -425,3 +425,17 @@ func TestScanScope_InheritedPathspecEnvMatchesFullScan(t *testing.T) {
 		})
 	}
 }
+
+func TestScanScope_CommentWithTrailingSpaceStaysScoped(t *testing.T) {
+	assertScopedMatchesFullScan(t, scopeCase{
+		setup: setupWith("# generated stubs \nsrc/buf/*.py\n!src/buf/skip.py \n", map[string]string{
+			"src/buf/gen.py":  "GEN\n",
+			"src/buf/skip.py": "SKIP\n",
+		}),
+		wantPrefixes: []string{"src/buf"},
+		// Git strips the negation's unescaped trailing space, so it still
+		// excludes skip.py.
+		wantPaths: []string{"src/buf/gen.py"},
+		wantCode:  exitcode.OK,
+	})
+}
