@@ -38,16 +38,45 @@ import (
 // therefore filtered out by listTrackedAtDST).
 const selfExcludedPath = ".worktreeinclude"
 
-func (e *Engine) enumerateSRCUniverse(ctx context.Context, srcRoot string) ([]string, error) {
-	out, err := e.git.Run(ctx, srcRoot, "ls-files", "-z", "-c", "-o")
+// scanScope records how the SRC universe was enumerated.
+type scanScope struct {
+	scoped   bool
+	prefixes []string
+}
+
+// enumerateSRCUniverse lists SRC's working tree. When every positive include
+// pattern has a literal leading directory (see scanPrefixes), only those
+// directories are listed: a path outside all of them can never match a
+// positive pattern, so it can never be eligible. This keeps large trees no
+// pattern can reach (e.g. an ignored .venv) out of the scan.
+func (e *Engine) enumerateSRCUniverse(ctx context.Context, srcRoot string, includeBody []byte) ([]string, scanScope, error) {
+	args := []string{"ls-files", "-z", "-c", "-o"}
+	var scope scanScope
+	if !e.forceFullScan {
+		if prefixes, ok := scanPrefixes(includeBody); ok {
+			scope = scanScope{scoped: true, prefixes: prefixes}
+			if len(prefixes) == 0 {
+				return nil, scope, nil
+			}
+			// icase regardless of DST's core.ignorecase: the include matcher
+			// runs in a scratch repo whose case folding follows the temp
+			// directory's filesystem, not DST's config. Folding here only
+			// widens the universe, which is always safe.
+			args = append(args, "--")
+			for _, p := range prefixes {
+				args = append(args, ":(literal,icase)"+p)
+			}
+		}
+	}
+	out, err := e.git.Run(ctx, srcRoot, args...)
 	if err != nil {
-		return nil, &CLIError{Code: exitcode.Env, Msg: "failed to list SRC working tree files", Err: err}
+		return nil, scanScope{}, &CLIError{Code: exitcode.Env, Msg: "failed to list SRC working tree files", Err: err}
 	}
 	paths, err := parseNULPaths(out)
 	if err != nil {
-		return nil, &CLIError{Code: exitcode.Env, Msg: "failed to parse SRC file list", Err: err}
+		return nil, scanScope{}, &CLIError{Code: exitcode.Env, Msg: "failed to parse SRC file list", Err: err}
 	}
-	return paths, nil
+	return paths, scope, nil
 }
 
 func (e *Engine) checkIgnoredAtDST(ctx context.Context, dstRoot string, paths []string) ([]string, error) {
@@ -122,10 +151,10 @@ func (e *Engine) listTrackedAtDST(ctx context.Context, dstRoot string) ([]string
 	return parseNULPaths(out)
 }
 
-func (e *Engine) computeEligible(ctx context.Context, srcRoot, dstRoot string, includeBody []byte) ([]string, error) {
-	universe, err := e.enumerateSRCUniverse(ctx, srcRoot)
+func (e *Engine) computeEligible(ctx context.Context, srcRoot, dstRoot string, includeBody []byte) ([]string, scanScope, error) {
+	universe, scope, err := e.enumerateSRCUniverse(ctx, srcRoot, includeBody)
 	if err != nil {
-		return nil, err
+		return nil, scanScope{}, err
 	}
 
 	// Augment with literal-looking paths from the include file so that DST
@@ -134,7 +163,7 @@ func (e *Engine) computeEligible(ctx context.Context, srcRoot, dstRoot string, i
 	literals := literalPathsFromInclude(includeBody)
 	universe = unionPaths(universe, literals)
 	if len(universe) == 0 {
-		return nil, nil
+		return nil, scope, nil
 	}
 
 	// Order matters for cost: wi_dst is bounded by the (typically small)
@@ -143,25 +172,25 @@ func (e *Engine) computeEligible(ctx context.Context, srcRoot, dstRoot string, i
 	// gitignore check.
 	wi, err := e.matchAgainstInclude(ctx, includeBody, universe)
 	if err != nil {
-		return nil, err
+		return nil, scanScope{}, err
 	}
 	if len(wi) == 0 {
-		return nil, nil
+		return nil, scope, nil
 	}
 	gi, err := e.checkIgnoredAtDST(ctx, dstRoot, wi)
 	if err != nil {
-		return nil, err
+		return nil, scanScope{}, err
 	}
 	tracked, err := e.listTrackedAtDST(ctx, dstRoot)
 	if err != nil {
-		return nil, err
+		return nil, scanScope{}, err
 	}
 
 	eligible := intersectPaths(gi, wi)
 	eligible = subtractPaths(eligible, tracked)
 	eligible = subtractPaths(eligible, []string{selfExcludedPath})
 	sort.Strings(eligible)
-	return eligible, nil
+	return eligible, scope, nil
 }
 
 // literalPathsFromInclude returns plain (non-pattern) paths listed in the

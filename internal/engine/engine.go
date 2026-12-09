@@ -52,6 +52,12 @@ type Result struct {
 	TargetIncludePath   string `json:"-"`
 	SourceIncludePath   string `json:"-"`
 	PatternCount        int    `json:"-"`
+
+	// Debug trace of the SRC enumeration: ScanScoped reports whether it was
+	// limited to ScanPrefixes (literal directories derived from the include
+	// patterns) instead of SRC's whole working tree.
+	ScanScoped   bool     `json:"-"`
+	ScanPrefixes []string `json:"-"`
 }
 
 type ApplyOptions struct {
@@ -69,6 +75,10 @@ type ApplyOptions struct {
 
 type Engine struct {
 	git *gitexec.Runner
+
+	// forceFullScan disables scan scoping; tests use it as the reference
+	// behaviour that scoping must reproduce.
+	forceFullScan bool
 }
 
 type CLIError struct {
@@ -114,6 +124,7 @@ type prepared struct {
 	sourceIncludePath  string
 	patternCount       int
 	matched            []string
+	scan               scanScope
 }
 
 const (
@@ -162,6 +173,8 @@ func (e *Engine) executePrepared(prep prepared, dryRun, force bool) (Result, int
 		TargetIncludePath:   prep.targetIncludePath,
 		SourceIncludePath:   prep.sourceIncludePath,
 		PatternCount:        prep.patternCount,
+		ScanScoped:          prep.scan.scoped,
+		ScanPrefixes:        prep.scan.prefixes,
 		Summary: Summary{
 			Matched: len(prep.matched),
 		},
@@ -399,11 +412,12 @@ func (e *Engine) finalizePrepared(ctx context.Context, prep prepared, includeBod
 	prep.patternCount = countPatterns(includeBody)
 	prep.includeFound = true
 
-	matched, err := e.computeEligible(ctx, prep.sourceRoot, prep.targetRoot, includeBody)
+	matched, scan, err := e.computeEligible(ctx, prep.sourceRoot, prep.targetRoot, includeBody)
 	if err != nil {
 		return prepared{}, err
 	}
 	prep.matched = matched
+	prep.scan = scan
 	return prep, nil
 }
 
