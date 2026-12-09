@@ -29,6 +29,10 @@ import (
 //
 // SRC's own .gitignore and .worktreeinclude are NOT consulted: SRC is just a
 // content provider, DST is the source of truth for what is eligible.
+//
+// The universe may be narrowed to the literal leading directories of DST's
+// positive include patterns (see scanPrefixes): a path outside all of them
+// is never in wi_dst, so the result is the same as for the full universe.
 
 // selfExcludedPath is the literal repo-relative path that must never be
 // copied, regardless of patterns/ignored/tracked status. The hard rule
