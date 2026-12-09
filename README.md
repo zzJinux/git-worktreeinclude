@@ -98,6 +98,13 @@ Safe defaults:
 - Never overwrites by default (differences become conflicts, exit code `3`)
 - Missing target `.worktreeinclude` is a no-op success (exit code `0`)
 
+How "same" is decided when the target file already exists:
+
+- Both sides must be regular files of the same size. A different size, or a directory or symlink at the target, is a difference.
+- If both mtimes are equal at nanosecond precision and at least one has a non-zero sub-second part, the files count as the same without being read. Copy-on-write copies keep the source's nanosecond mtime, so re-running `apply` over unchanged copies costs a stat comparison.
+- Otherwise both files are compared by SHA-256. This includes files whose mtimes are equal whole seconds on both sides (for example, reproducible builds stamped with `SOURCE_DATE_EPOCH`).
+- Accepted tradeoff: content that differs but has equal size and mtime counts as "same", which loses the conflict report, and under `--force` the stale file is not overwritten.
+
 ### `git-worktreeinclude schema`
 
 Print a machine-readable description of the CLI for runtime introspection:

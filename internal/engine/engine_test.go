@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseWorktreePorcelainZ(t *testing.T) {
@@ -106,6 +107,11 @@ func TestFilesSame(t *testing.T) {
 	}
 	if err := os.WriteFile(c, []byte("world"), 0o644); err != nil {
 		t.Fatalf("write c: %v", err)
+	}
+	// Filesystems with coarse timestamp ticks can give a and c the same
+	// mtime, which the stat fast path would accept as "same". Move c away.
+	if err := os.Chtimes(c, time.Unix(1_600_000_000, 1), time.Unix(1_600_000_000, 1)); err != nil {
+		t.Fatalf("chtimes c: %v", err)
 	}
 
 	same, err := filesSame(a, b)

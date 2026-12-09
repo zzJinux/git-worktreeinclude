@@ -648,6 +648,9 @@ func filesSame(srcPath, dstPath string) (bool, error) {
 	if srcInfo.Size() != dstInfo.Size() {
 		return false, nil
 	}
+	if statSame(srcInfo, dstInfo) {
+		return true, nil
+	}
 
 	srcHash, err := hashFile(srcPath)
 	if err != nil {
@@ -659,6 +662,28 @@ func filesSame(srcPath, dstPath string) (bool, error) {
 	}
 
 	return bytes.Equal(srcHash[:], dstHash[:]), nil
+}
+
+// statSame reports whether two regular files of equal size can be taken as
+// identical without hashing: their mtimes are equal at nanosecond precision,
+// and at least one of them has a non-zero sub-second part. Copies made by
+// clonefile, by FICLONE plus copystat, or by cloneToTemp keep the source's
+// nanosecond mtime, so a re-run over unchanged copies skips both SHA-256
+// passes.
+//
+// Accepted tradeoff: content that differs but has equal size and mtime counts
+// as "same", which loses the conflict report, and under --force the stale
+// file is not overwritten.
+//
+// Whole-second mtimes on both sides always hash: reproducible builds
+// (SOURCE_DATE_EPOCH), mtime-normalising installers and coarse filesystems
+// stamp fixed whole-second times, so equality there says little.
+func statSame(srcInfo, dstInfo os.FileInfo) bool {
+	srcMtime, dstMtime := srcInfo.ModTime(), dstInfo.ModTime()
+	if !srcMtime.Equal(dstMtime) {
+		return false
+	}
+	return srcMtime.Nanosecond() != 0 || dstMtime.Nanosecond() != 0
 }
 
 func hashFile(filePath string) ([32]byte, error) {
