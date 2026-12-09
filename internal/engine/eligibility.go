@@ -254,3 +254,98 @@ func buildNULPayload(paths []string) []byte {
 	}
 	return buf.Bytes()
 }
+
+// scanPrefixes derives, from an include body, the literal directories that
+// bound every path a positive pattern could match. ok=false means "scan
+// SRC's whole working tree": some positive pattern has no fixed leading
+// directory, or the line is unusual enough that a lexical reading could
+// disagree with git's. Every doubt resolves to a full scan, because a
+// missing prefix would silently shrink the eligible set.
+//
+// A non-nil empty result with ok=true means the body has no positive
+// pattern, so nothing can be eligible through pattern matching.
+//
+// Negations are ignored: they only subtract from what positive patterns
+// match, so they can never need a path outside the positive prefixes.
+func scanPrefixes(includeBody []byte) (prefixes []string, ok bool) {
+	if bytes.HasPrefix(includeBody, []byte("\xef\xbb\xbf")) {
+		return nil, false
+	}
+	s := bufio.NewScanner(bytes.NewReader(includeBody))
+	s.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	found := make([]string, 0)
+	for s.Scan() {
+		line := s.Text()
+		if line == "" {
+			continue
+		}
+		// Git keeps leading whitespace and strips only some trailing
+		// whitespace; do not guess which.
+		if line != strings.TrimSpace(line) {
+			return nil, false
+		}
+		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
+			continue
+		}
+		prefix, ok := patternPrefix(line)
+		if !ok {
+			return nil, false
+		}
+		found = append(found, prefix)
+	}
+	if s.Err() != nil {
+		return nil, false
+	}
+	return collapsePrefixes(found), true
+}
+
+// patternPrefix returns the run of leading literal directory segments of an
+// anchored positive pattern. The last segment is never part of the prefix,
+// even when literal, because it may name a file.
+func patternPrefix(pattern string) (string, bool) {
+	dirOnly := strings.TrimSuffix(pattern, "/")
+	// Under gitignore rules a pattern is anchored only by a slash other than
+	// a sole trailing one; an unanchored pattern matches at any depth.
+	if !strings.Contains(dirOnly, "/") {
+		return "", false
+	}
+	segments := strings.Split(strings.TrimPrefix(dirOnly, "/"), "/")
+	segments = segments[:len(segments)-1]
+	n := 0
+	for _, seg := range segments {
+		if seg == "" || seg == "." || seg == ".." {
+			// Not something git's matcher normalizes; and ".." would make
+			// the pathspec point outside the repository.
+			return "", false
+		}
+		if strings.ContainsAny(seg, "*?[\\") {
+			break
+		}
+		n++
+	}
+	if n == 0 {
+		return "", false
+	}
+	return strings.Join(segments[:n], "/"), true
+}
+
+// collapsePrefixes sorts and de-duplicates prefixes, dropping any prefix
+// nested under another one.
+func collapsePrefixes(prefixes []string) []string {
+	sorted := append([]string(nil), prefixes...)
+	sort.Strings(sorted)
+	out := make([]string, 0, len(sorted))
+	for _, p := range sorted {
+		covered := false
+		for _, q := range out {
+			if p == q || strings.HasPrefix(p, q+"/") {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			out = append(out, p)
+		}
+	}
+	return out
+}
