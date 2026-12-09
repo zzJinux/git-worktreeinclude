@@ -208,3 +208,31 @@ func TestEngineApplyTargetSymlinkWithEqualStatIsConflict(t *testing.T) {
 		t.Fatalf("expected .env conflict for a symlink at the target, got %+v", action)
 	}
 }
+
+// On darwin, copyFileAtomic clones with clonefile, which keeps the source's
+// nanosecond mtime, so a re-run over that copy takes the stat fast path.
+func TestCopyFileAtomicKeepsSourceMtimeOnDarwin(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only darwin's clonefile keeps the source mtime")
+	}
+	root := t.TempDir()
+	src := filepath.Join(root, "src.txt")
+	dst := filepath.Join(root, "dst.txt")
+	writeWithMtime(t, src, "SOURCE_ENV\n", subSecondMtime)
+
+	probe := filepath.Join(root, "probe.txt")
+	if err := cloneFile(src, probe); err != nil {
+		t.Skipf("copy-on-write clone unsupported on this filesystem: %v", err)
+	}
+
+	if err := copyFileAtomic(root, src, dst, 0o600); err != nil {
+		t.Fatalf("copyFileAtomic: %v", err)
+	}
+	info, err := os.Stat(dst)
+	if err != nil {
+		t.Fatalf("stat dst: %v", err)
+	}
+	if !info.ModTime().Equal(subSecondMtime) {
+		t.Fatalf("dst mtime = %v, want source mtime %v", info.ModTime(), subSecondMtime)
+	}
+}

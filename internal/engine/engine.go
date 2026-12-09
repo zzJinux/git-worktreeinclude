@@ -667,9 +667,10 @@ func filesSame(srcPath, dstPath string) (bool, error) {
 // statSame reports whether two regular files of equal size can be taken as
 // identical without hashing: their mtimes are equal at nanosecond precision,
 // and at least one of them has a non-zero sub-second part. Copies made by
-// clonefile, by FICLONE plus copystat, or by cloneToTemp keep the source's
-// nanosecond mtime, so a re-run over unchanged copies skips both SHA-256
-// passes.
+// clonefile (including cloneToTemp on darwin) or by FICLONE plus copystat
+// keep the source's nanosecond mtime, so a re-run over unchanged copies skips
+// both SHA-256 passes. cloneToTemp on Linux (FICLONE alone) and
+// streamCopyAtomic give the copy a fresh mtime, so those copies keep hashing.
 //
 // Accepted tradeoff: content that differs but has equal size and mtime counts
 // as "same", which loses the conflict report, and under --force the stale
