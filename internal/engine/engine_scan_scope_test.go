@@ -397,3 +397,31 @@ func TestScanScope_IgnoreCaseFindsCaseDifferingDirectories(t *testing.T) {
 		})
 	}
 }
+
+// Inherited pathspec-behaviour env vars must not make the scoped scan differ
+// from the full scan. (Both currently fail in the include matcher's
+// check-ignore, which rejects pathspec magic; the point is that the scoped
+// scan must not turn that error into a silent empty result.)
+func TestScanScope_InheritedPathspecEnvMatchesFullScan(t *testing.T) {
+	for _, key := range []string{
+		"GIT_LITERAL_PATHSPECS",
+		"GIT_GLOB_PATHSPECS",
+		"GIT_NOGLOB_PATHSPECS",
+		"GIT_ICASE_PATHSPECS",
+	} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, "1")
+			tc := scopeCase{setup: setupWith("src/buf/*.py\n", map[string]string{
+				"src/buf/gen.py": "GEN\n",
+			})}
+			scoped := runScopeCase(t, tc, false)
+			full := runScopeCase(t, tc, true)
+			if scoped.code != full.code || (scoped.err == nil) != (full.err == nil) {
+				t.Fatalf("scoped: code=%d err=%v; full: code=%d err=%v", scoped.code, scoped.err, full.code, full.err)
+			}
+			if scoped.json != full.json {
+				t.Fatalf("JSON report differs:\nscoped=%s\nfull=  %s", scoped.json, full.json)
+			}
+		})
+	}
+}

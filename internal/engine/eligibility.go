@@ -72,7 +72,7 @@ func (e *Engine) enumerateSRCUniverse(ctx context.Context, srcRoot string, inclu
 			}
 		}
 	}
-	out, err := e.git.Run(ctx, srcRoot, args...)
+	out, err := e.git.RunWithOwnPathspecs(ctx, srcRoot, args...)
 	if err != nil {
 		return nil, scanScope{}, &CLIError{Code: exitcode.Env, Msg: "failed to list SRC working tree files", Err: err}
 	}

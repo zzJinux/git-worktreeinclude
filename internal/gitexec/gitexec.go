@@ -68,6 +68,14 @@ func (r *Runner) RunWithStdinIsolatedConfig(ctx context.Context, cwd string, std
 	return execGit(ctx, cwd, env, stdin, args)
 }
 
+// RunWithOwnPathspecs is Run for calls whose pathspecs carry their own magic
+// (e.g. ":(literal)dir"). It also drops the GIT_*_PATHSPECS variables, which
+// would otherwise change how those pathspecs are parsed:
+// GIT_LITERAL_PATHSPECS, for one, turns the magic into part of the path.
+func (r *Runner) RunWithOwnPathspecs(ctx context.Context, cwd string, args ...string) ([]byte, error) {
+	return execGit(ctx, cwd, scrubPathspecGitEnv(scrubRedirectingGitEnv(os.Environ())), nil, args)
+}
+
 // ExitCode extracts the exit status from an error returned by Run* methods.
 // Returns -1 if the error is not from a git process exit.
 func ExitCode(err error) int {
@@ -195,4 +203,27 @@ func isCommandScopedGitConfigVar(key string) bool {
 	default:
 		return false
 	}
+}
+
+func scrubPathspecGitEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		eq := strings.IndexByte(kv, '=')
+		if eq > 0 && isPathspecGitVar(kv[:eq]) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+func isPathspecGitVar(key string) bool {
+	switch key {
+	case "GIT_LITERAL_PATHSPECS",
+		"GIT_GLOB_PATHSPECS",
+		"GIT_NOGLOB_PATHSPECS",
+		"GIT_ICASE_PATHSPECS":
+		return true
+	}
+	return false
 }
