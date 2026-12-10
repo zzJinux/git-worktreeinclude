@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 var testBinary string
@@ -108,7 +109,7 @@ func TestApplyAC1AC2AC6AC7(t *testing.T) {
 
 func TestApplyAC3ConflictExit3(t *testing.T) {
 	fx := setupFixture(t)
-	writeFile(t, filepath.Join(fx.wt, ".env.local"), "TARGET_LOCAL\n")
+	writeDifferingTarget(t, fx, ".env.local", "TARGET_LOCAL\n")
 
 	_, _, code := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", testIncludeFile)
 	if code != 3 {
@@ -126,7 +127,7 @@ func TestApplyAC3ConflictExit3(t *testing.T) {
 
 func TestApplyAC4ForceOverwrite(t *testing.T) {
 	fx := setupFixture(t)
-	writeFile(t, filepath.Join(fx.wt, ".env.local"), "TARGET_LOCAL\n")
+	writeDifferingTarget(t, fx, ".env.local", "TARGET_LOCAL\n")
 
 	_, _, code := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", testIncludeFile, "--force")
 	if code != 0 {
@@ -238,7 +239,7 @@ func TestApplyRejectsIncludeSymlinkEscape(t *testing.T) {
 
 func TestApplyJSONConflictOutputContract(t *testing.T) {
 	fx := setupFixture(t)
-	writeFile(t, filepath.Join(fx.wt, ".env.local"), "TARGET_LOCAL\n")
+	writeDifferingTarget(t, fx, ".env.local", "TARGET_LOCAL\n")
 
 	stdout, stderr, code := runCmd(t, fx.wt, nil, testBinary, "apply", "--from", "auto", "--include", testIncludeFile, "--json")
 	if code != 3 {
@@ -551,6 +552,25 @@ func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// writeDifferingTarget writes content to rel in the target worktree and
+// gives it an mtime one second before the source file's. Content of the
+// same size as the source's could otherwise share its nanosecond mtime when
+// both writes land in one clock tick (coarse on Linux), and apply would take
+// the two files as the same without reading them.
+func writeDifferingTarget(t *testing.T, fx fixture, rel, content string) {
+	t.Helper()
+	dst := filepath.Join(fx.wt, rel)
+	writeFile(t, dst, content)
+	srcInfo, err := os.Stat(filepath.Join(fx.root, rel))
+	if err != nil {
+		t.Fatalf("stat source %s: %v", rel, err)
+	}
+	mtime := srcInfo.ModTime().Add(-time.Second)
+	if err := os.Chtimes(dst, mtime, mtime); err != nil {
+		t.Fatalf("chtimes %s: %v", dst, err)
 	}
 }
 
