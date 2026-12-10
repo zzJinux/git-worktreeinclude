@@ -693,11 +693,9 @@ func filesSame(srcPath, dstPath string) (bool, error) {
 // (SOURCE_DATE_EPOCH), mtime-normalising installers and coarse filesystems
 // stamp fixed whole-second times, so equality there says little.
 func statSame(srcInfo, dstInfo os.FileInfo) bool {
-	srcMtime, dstMtime := srcInfo.ModTime(), dstInfo.ModTime()
-	if !srcMtime.Equal(dstMtime) {
-		return false
-	}
-	return srcMtime.Nanosecond() != 0 || dstMtime.Nanosecond() != 0
+	srcMtime := srcInfo.ModTime()
+	// Equal instants have equal sub-second parts, so checking SRC's suffices.
+	return srcMtime.Equal(dstInfo.ModTime()) && srcMtime.Nanosecond() != 0
 }
 
 func hashFile(filePath string) ([32]byte, error) {
