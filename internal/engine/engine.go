@@ -676,6 +676,19 @@ func filesSame(srcPath, dstPath string) (bool, error) {
 // as "same", which loses the conflict report, and under --force the stale
 // file is not overwritten.
 //
+// The coarse-tick case is the realistic way to get there. Kernels stamp
+// mtimes from a clock that advances in ticks (on Linux usually the coarse
+// clock, one jiffy of 1-10 ms), so the nanosecond field is non-zero but not
+// unique. Two ways follow:
+//   - a same-size rewrite of SRC within the tick of its previous write keeps
+//     the mtime a clone at DST already carries, so the stale copy counts as
+//     "same";
+//   - SRC and DST written independently, with the same size, within one tick
+//     (a script or test creating both) get equal mtimes, so a real conflict
+//     goes unreported.
+//
+// Writes in different ticks get different mtimes and are compared by content.
+//
 // Whole-second mtimes on both sides always hash: reproducible builds
 // (SOURCE_DATE_EPOCH), mtime-normalising installers and coarse filesystems
 // stamp fixed whole-second times, so equality there says little.

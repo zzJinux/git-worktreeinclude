@@ -106,6 +106,10 @@ How "same" is decided when the target file already exists:
 - If both mtimes are equal at nanosecond precision and at least one has a non-zero sub-second part, the files count as the same without being read. Copy-on-write copies keep the source's nanosecond mtime, so re-running `apply` over unchanged copies costs a stat comparison.
 - Otherwise both files are compared by SHA-256. This includes files whose mtimes are equal whole seconds on both sides (for example, reproducible builds stamped with `SOURCE_DATE_EPOCH`).
 - Accepted tradeoff: content that differs but has equal size and mtime counts as "same", which loses the conflict report, and under `--force` the stale file is not overwritten.
+  - The realistic way to hit it is the coarse-tick case. File timestamps advance in clock ticks (on Linux usually one jiffy, 1–10 ms), so a nanosecond mtime is not unique. Two ways follow:
+    - The source file is rewritten with the same size within the tick of its previous write. It keeps the mtime that an earlier copy-on-write copy in the target already carries, and that stale copy counts as the same.
+    - The source and target files are written independently, with the same size, within one tick (for example by a script that creates both). They get equal mtimes, and the conflict goes unreported.
+  - Writes in different ticks get different mtimes and are compared by content as usual.
 
 ### `git-worktreeinclude schema`
 
