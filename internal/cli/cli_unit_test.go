@@ -135,6 +135,32 @@ func TestFormatActionLine(t *testing.T) {
 	}
 }
 
+func TestFormatScanScopeLine(t *testing.T) {
+	tests := []struct {
+		name     string
+		scoped   bool
+		prefixes []string
+		want     string
+	}{
+		{name: "full", want: "SCAN scope: whole source working tree"},
+		{name: "one", scoped: true, prefixes: []string{"config"}, want: "SCAN scope: 1 directory (config)"},
+		{name: "no positive pattern", scoped: true, prefixes: []string{}, want: "SCAN scope: nothing (no positive include pattern)"},
+		{
+			name:     "long list is cut",
+			scoped:   true,
+			prefixes: []string{"a", "b", "c", "d", "e", "f", "g"},
+			want:     "SCAN scope: 7 directories (a, b, c, d, e, and 2 more)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := formatScanScopeLine(tt.scoped, tt.prefixes); got != tt.want {
+				t.Fatalf("formatScanScopeLine() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestHandleExitErrorPrintsPlainError(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -189,6 +215,9 @@ func TestRunApplyVerboseReportsMissingIncludeHint(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "No matched ignored files.") {
 		t.Fatalf("verbose apply should explain noop result: %q", stdout.String())
+	}
+	if strings.Contains(stdout.String(), "SCAN scope:") {
+		t.Fatalf("verbose apply without an include file scans nothing: %q", stdout.String())
 	}
 }
 

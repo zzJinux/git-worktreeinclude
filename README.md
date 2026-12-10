@@ -88,7 +88,9 @@ git-worktreeinclude apply [--from auto|<path>] [--include <path>|-] [--output hu
 - `--force`: overwrite differing target files
 - `--json`: shorthand for `--output json`
 - `--quiet`: suppress human-readable output (human mode only)
-- `--verbose`: print additional details (human mode only)
+- `--verbose`: print additional details (human mode only), including a `SCAN scope:` line that says which part of the source working tree was enumerated
+  - when every positive include pattern starts with a literal directory (for example `/config/*.env` or `apps/web/.env.local`), only those directories are listed; any other pattern, or more directories than fit safely on one `git ls-files` command line, means the whole source working tree is listed
+  - the result is the same either way; scoping only saves time on large trees the patterns cannot reach
 
 Safe defaults:
 

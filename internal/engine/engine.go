@@ -53,9 +53,9 @@ type Result struct {
 	SourceIncludePath   string `json:"-"`
 	PatternCount        int    `json:"-"`
 
-	// Debug trace of the SRC enumeration: ScanScoped reports whether it was
-	// limited to ScanPrefixes (literal directories derived from the include
-	// patterns) instead of SRC's whole working tree.
+	// Trace of the SRC enumeration, shown by `apply --verbose`: ScanScoped
+	// reports whether it was limited to ScanPrefixes (literal directories
+	// derived from the include patterns) instead of SRC's whole working tree.
 	ScanScoped   bool     `json:"-"`
 	ScanPrefixes []string `json:"-"`
 }

@@ -210,6 +210,9 @@ func renderHuman(w io.Writer, result engine.Result, force, dryRun, verbose bool)
 			result.SourceIncludePath,
 			result.PatternCount,
 		))
+		if result.IncludeFound {
+			writeln(w, formatScanScopeLine(result.ScanScoped, result.ScanPrefixes))
+		}
 	}
 	if result.Summary.Matched == 0 {
 		writeln(w, "No matched ignored files.")

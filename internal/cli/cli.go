@@ -281,6 +281,30 @@ func formatIncludeStatusLine(path string, found bool, origin, hint, sourceInclud
 	return fmt.Sprintf("INCLUDE file: %s (not found; no-op)", path)
 }
 
+// maxScanScopeShown caps how many scan prefixes the verbose line lists.
+const maxScanScopeShown = 5
+
+// formatScanScopeLine says which part of the source working tree apply
+// enumerated: the literal directories of the include patterns, or all of it.
+func formatScanScopeLine(scoped bool, prefixes []string) string {
+	if !scoped {
+		return "SCAN scope: whole source working tree"
+	}
+	switch len(prefixes) {
+	case 0:
+		return "SCAN scope: nothing (no positive include pattern)"
+	case 1:
+		return fmt.Sprintf("SCAN scope: 1 directory (%s)", prefixes[0])
+	}
+	shown := prefixes
+	more := ""
+	if len(shown) > maxScanScopeShown {
+		shown = shown[:maxScanScopeShown]
+		more = fmt.Sprintf(", and %d more", len(prefixes)-maxScanScopeShown)
+	}
+	return fmt.Sprintf("SCAN scope: %d directories (%s%s)", len(prefixes), strings.Join(shown, ", "), more)
+}
+
 func currentWorkdir() (string, error) {
 	wd, err := os.Getwd()
 	if err != nil {

@@ -298,6 +298,10 @@ func TestApplyDryRunVerboseOutput(t *testing.T) {
 	if !strings.Contains(stdout, "origin=target") {
 		t.Fatalf("apply --dry-run output should label relative include origin as target: %s", stdout)
 	}
+	// The fixture's patterns are unanchored, so nothing bounds the scan.
+	if !strings.Contains(stdout, "SCAN scope: whole source working tree\n") {
+		t.Fatalf("apply --dry-run --verbose output missing scan scope: %s", stdout)
+	}
 	if strings.Contains(stdout, "origin=source") {
 		t.Fatalf("apply --dry-run output should not label target-relative include as source: %s", stdout)
 	}
@@ -633,4 +637,25 @@ func realPath(t *testing.T, p string) string {
 		return filepath.Clean(rp)
 	}
 	return filepath.Clean(p)
+}
+
+func TestApplyVerboseReportsScopedScan(t *testing.T) {
+	fx := setupFixture(t)
+	include := "/a/b/*.env\nconfig/local.yml\n!config/keep\n"
+
+	stdout, stderr, code := runCmdCore(t, fx.wt, nil, include, testBinary, "apply", "--from", "auto", "--include", "-", "--output", "human", "--dry-run", "--verbose")
+	if code != 0 {
+		t.Fatalf("apply exit code = %d stderr=%s", code, stderr)
+	}
+	if !strings.Contains(stdout, "SCAN scope: 2 directories (a/b, config)\n") {
+		t.Fatalf("verbose output missing scoped scan line: %s", stdout)
+	}
+
+	stdout, stderr, code = runCmdCore(t, fx.wt, nil, include, testBinary, "apply", "--from", "auto", "--include", "-", "--output", "human", "--dry-run")
+	if code != 0 {
+		t.Fatalf("apply exit code = %d stderr=%s", code, stderr)
+	}
+	if strings.Contains(stdout, "SCAN scope:") {
+		t.Fatalf("non-verbose output should not report the scan scope: %s", stdout)
+	}
 }
