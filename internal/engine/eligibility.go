@@ -49,15 +49,15 @@ type scanScope struct {
 }
 
 // enumerateSRCUniverse lists SRC's working tree. When every positive include
-// pattern has a literal leading directory (see scanPrefixes), only those
-// directories are listed: a path outside all of them can never match a
+// pattern has a literal leading directory (see scanPrefixes), and their
+// pathspecs fit maxScopedPathspecBytes, only those directories are listed: a path outside all of them can never match a
 // positive pattern, so it can never be eligible. This keeps large trees no
 // pattern can reach (e.g. an ignored .venv) out of the scan.
 func (e *Engine) enumerateSRCUniverse(ctx context.Context, srcRoot string, includeBody []byte) ([]string, scanScope, error) {
 	args := []string{"ls-files", "-z", "-c", "-o"}
 	var scope scanScope
 	if !e.forceFullScan {
-		if prefixes, ok := scanPrefixes(includeBody); ok {
+		if prefixes, ok := scanPrefixes(includeBody); ok && pathspecArgvBytes(prefixes) <= maxScopedPathspecBytes {
 			scope = scanScope{scoped: true, prefixes: prefixes}
 			if len(prefixes) == 0 {
 				return nil, scope, nil
@@ -68,7 +68,7 @@ func (e *Engine) enumerateSRCUniverse(ctx context.Context, srcRoot string, inclu
 			// widens the universe, which is always safe.
 			args = append(args, "--")
 			for _, p := range prefixes {
-				args = append(args, ":(literal,icase)"+p)
+				args = append(args, scopedPathspecMagic+p)
 			}
 		}
 	}
@@ -81,6 +81,26 @@ func (e *Engine) enumerateSRCUniverse(ctx context.Context, srcRoot string, inclu
 		return nil, scanScope{}, &CLIError{Code: exitcode.Env, Msg: "failed to parse SRC file list", Err: err}
 	}
 	return paths, scope, nil
+}
+
+// maxScopedPathspecBytes caps the argv bytes the scoped scan's pathspecs may
+// take. Above it the scan covers SRC's whole working tree instead: one
+// pathspec per prefix could otherwise push the ls-files argv past ARG_MAX
+// (1 MiB on macOS, environment included) and fail the whole apply. The cap
+// leaves ample room for the environment, and an include file with this many
+// distinct directories is far outside what scoping is meant to speed up.
+const maxScopedPathspecBytes = 128 * 1024
+
+const scopedPathspecMagic = ":(literal,icase)"
+
+// pathspecArgvBytes is the argv space the scoped scan's pathspecs need,
+// counting each argument's terminating NUL.
+func pathspecArgvBytes(prefixes []string) int {
+	n := 0
+	for _, p := range prefixes {
+		n += len(scopedPathspecMagic) + len(p) + 1
+	}
+	return n
 }
 
 func (e *Engine) checkIgnoredAtDST(ctx context.Context, dstRoot string, paths []string) ([]string, error) {
